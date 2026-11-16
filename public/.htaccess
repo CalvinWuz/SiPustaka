@@ -1,0 +1,14 @@
+Options -Indexes -MultiViews
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    # File statis yang benar-benar ada (assets) dilayani langsung,
+    # selain itu semua request masuk ke front controller.
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteRule ^ index.php [L]
+</IfModule>
+
+# Jangan layani file tersembunyi (mis. .htaccess, .env).
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>

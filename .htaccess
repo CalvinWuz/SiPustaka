@@ -1,0 +1,15 @@
+# Dipakai saat seluruh folder proyek disalin ke htdocs XAMPP.
+# Semua request diarahkan ke public/, sehingga src/, database/, bin/,
+# tests/, templates/, docs/, dan .env tidak bisa dibuka dari browser.
+Options -Indexes -MultiViews
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
+
+# Lapisan cadangan jika mod_rewrite mati: tolak semua file tersembunyi
+# dan file non-publik di root.
+<FilesMatch "^\.|\.(sql|md|example|lock|json|sh|log)$">
+    Require all denied
+</FilesMatch>

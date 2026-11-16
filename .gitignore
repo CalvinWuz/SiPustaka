@@ -1,0 +1,23 @@
+# Rahasia dan konfigurasi lokal
+.env
+.env.*
+!.env.example
+
+# Backup database bisa berisi data pribadi dan hash password
+*.sql.gz
+backup/
+backups/
+*.dump
+
+# Hasil pengujian dan log lokal
+tests/output/
+*.log
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+
+# Cover hasil upload (data runtime)
+storage/covers/*
+!storage/covers/.gitkeep
