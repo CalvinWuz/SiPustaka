@@ -67,6 +67,19 @@ Role, `user_id`, status transaksi, denda, dan izin **selalu** diambil dari sessi
 | T20 | Aplikasi disusupi lalu audit log/transaksi dihapus | Hilang auditability | User DB tanpa DELETE/UPDATE pada `audit_logs` dan tanpa DELETE data transaksi | *User database berizin minimum…* |
 | T21 | Akun dinonaktifkan tetapi sesinya masih hidup | Akses setelah dicabut | User dimuat ulang tiap request | *Akun yang dinonaktifkan admin…* |
 
+### Tambahan brief v2
+
+| # | Aset dan penyalahgunaan | Dampak | Kontrol |
+| --- | --- | --- | --- |
+| T22 | Token email ditebak, dipakai ulang, atau dipakai untuk tujuan lain | Ambil alih akun | Token di-hash, sekali pakai, kedaluwarsa, terikat tujuan |
+| T23 | Premium gratis lewat harga palsu atau callback palsu | Pendapatan hilang | Harga server, HMAC, cocok jumlah |
+| T24 | Replay atau callback bersamaan | Langganan dobel | `event_id` unik, row lock, transisi terkontrol |
+| T25 | Upgrade sesaat sebelum mengembalikan untuk memotong denda | Pendapatan denda berkurang | Diskon dikunci saat ambil |
+| T26 | Tautan beli diarahkan ke situs phishing, klik digelembungkan | Reputasi, hubungan mitra | Allowlist host, cek ulang, limit klik |
+| T27 | Rumus berbahaya di CSV | Komputer admin | Netralisasi sel |
+| T28 | Header injection di email | Spam | Validasi alamat, buang CR/LF |
+| T29 | Memenuhi penyimpanan session/tabel | Layanan terganggu | Session malas, cron pembersih |
+
 ## 4. Dampak yang ingin dicegah
 
 Akses tanpa izin, perubahan data tanpa izin, kebocoran data pribadi, peminjaman ganda / stok salah, denda yang dimanipulasi, eksekusi kode lewat upload, dan hilangnya auditability.
@@ -80,4 +93,4 @@ Akses tanpa izin, perubahan data tanpa izin, kebocoran data pribadi, peminjaman 
 
 ## 6. Di luar cakupan
 
-DoS volumetrik, keamanan OS/Apache/PHP/MariaDB itu sendiri (selain versi yang dilaporkan di SECURITY.md), phishing dan rekayasa sosial, verifikasi email & reset password lewat email, MFA admin, malware di perangkat pengguna, dan pembayaran denda sungguhan (disimulasikan).
+DoS volumetrik, keamanan OS/Apache/PHP/MariaDB itu sendiri (selain versi yang dilaporkan di SECURITY.md), phishing dan rekayasa sosial, MFA admin (v2+), pengiriman email nyata, malware di perangkat pengguna, dan pembayaran denda sungguhan (disimulasikan).

@@ -15,7 +15,7 @@ function staff_dashboard(): void
             (SELECT COUNT(*) FROM loans WHERE status = 'borrowed') AS borrowed,
             (SELECT COUNT(*) FROM loans WHERE status = 'borrowed' AND due_date < ?) AS overdue,
             (SELECT COUNT(*) FROM reservations WHERE status = 'active') AS reservations,
-            (SELECT COALESCE(SUM(amount), 0) FROM fines WHERE status = 'unpaid') AS unpaid",
+            (SELECT COALESCE(SUM(amount), 0) FROM invoices WHERE kind = 'fine' AND status = 'unpaid') AS unpaid",
         [today()]
     );
     $popular = q_all(
@@ -78,7 +78,7 @@ function category_delete(int $id): void
 
 /* --------------------------------- Buku ---------------------------------- */
 
-const BOOK_FIELDS = ['title', 'author', 'isbn', 'publisher', 'published_year', 'category_id', 'description'];
+const BOOK_FIELDS = ['title', 'author', 'isbn', 'publisher', 'published_year', 'category_id', 'description', 'buy_url'];
 
 /** Validasi form buku. Hanya field di BOOK_FIELDS yang dibaca (whitelist). */
 function book_form_input(): array
@@ -92,6 +92,7 @@ function book_form_input(): array
         'published_year' => v_int($errors, 'published_year', 'Tahun terbit', 1000, (int) date('Y') + 1, false),
         'category_id' => v_int($errors, 'category_id', 'Kategori', 1, 999999999, false),
         'description' => v_text($errors, 'description', 'Deskripsi', 1, 2000, false, true),
+        'buy_url' => v_buy_url($errors),
     ];
     if ($data['category_id'] !== null && q_one('SELECT id FROM categories WHERE id = ?', [$data['category_id']]) === null) {
         $errors['category_id'] = 'Kategori tidak ditemukan.';
@@ -142,8 +143,8 @@ function staff_book_store(): void
     }
     try {
         q(
-            'INSERT INTO books (title, author, isbn, publisher, published_year, category_id, description) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [$data['title'], $data['author'], $data['isbn'], $data['publisher'], $data['published_year'], $data['category_id'], $data['description']]
+            'INSERT INTO books (title, author, isbn, publisher, published_year, category_id, description, buy_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [$data['title'], $data['author'], $data['isbn'], $data['publisher'], $data['published_year'], $data['category_id'], $data['description'], $data['buy_url']]
         );
     } catch (PDOException $error) {
         if (is_duplicate_key($error)) {
@@ -205,8 +206,8 @@ function staff_book_update(int $id): void
     }
     try {
         q(
-            'UPDATE books SET title = ?, author = ?, isbn = ?, publisher = ?, published_year = ?, category_id = ?, description = ? WHERE id = ?',
-            [$data['title'], $data['author'], $data['isbn'], $data['publisher'], $data['published_year'], $data['category_id'], $data['description'], $id]
+            'UPDATE books SET title = ?, author = ?, isbn = ?, publisher = ?, published_year = ?, category_id = ?, description = ?, buy_url = ? WHERE id = ?',
+            [$data['title'], $data['author'], $data['isbn'], $data['publisher'], $data['published_year'], $data['category_id'], $data['description'], $data['buy_url'], $id]
         );
     } catch (PDOException $error) {
         if (is_duplicate_key($error)) {
@@ -294,7 +295,7 @@ function member_index(): void
     $members = q_all(
         "SELECT u.id, u.name, u.email, u.status, u.created_at,
                 (SELECT COUNT(*) FROM loans l WHERE l.member_id = u.id AND l.status IN ('pending', 'approved', 'borrowed')) AS open_loans,
-                (SELECT COALESCE(SUM(f.amount), 0) FROM fines f WHERE f.member_id = u.id AND f.status = 'unpaid') AS unpaid
+                (SELECT COALESCE(SUM(f.amount), 0) FROM invoices f WHERE f.member_id = u.id AND f.kind = 'fine' AND f.status = 'unpaid') AS unpaid
          FROM users u
          WHERE u.role = 'member' AND (? = '' OR u.name LIKE ? OR u.email LIKE ?)
          ORDER BY u.name LIMIT 200",
@@ -343,7 +344,7 @@ function staff_loans_query(string $condition, array $params, int $limit): array
          JOIN users u ON u.id = l.member_id
          JOIN books b ON b.id = l.book_id
          LEFT JOIN book_copies bc ON bc.id = l.copy_id
-         LEFT JOIN fines f ON f.loan_id = l.id
+         LEFT JOIN invoices f ON f.loan_id = l.id
          WHERE {$condition} -- konstanta LOAN_FILTERS atau literal di kode, bukan input
          ORDER BY FIELD(l.status, 'borrowed', 'approved', 'pending') DESC, l.due_date, l.requested_at, l.id DESC
          LIMIT ?",
@@ -424,30 +425,6 @@ function loan_lost_submit(int $id): void
 }
 
 /* --------------------------- Denda & reservasi --------------------------- */
-
-function fine_index(): void
-{
-    $status = query_param('status', 10) === 'lunas' ? 'paid' : 'unpaid';
-    $fines = q_all(
-        'SELECT f.id, f.amount, f.late_days, f.lost_fee, f.status, f.created_at, f.paid_at,
-                u.id AS member_id, u.name AS member_name, b.title, l.id AS loan_id
-         FROM fines f JOIN users u ON u.id = f.member_id JOIN loans l ON l.id = f.loan_id JOIN books b ON b.id = l.book_id
-         WHERE f.status = ? ORDER BY f.created_at DESC LIMIT 300',
-        [$status]
-    );
-    render('staff/fines', ['title' => 'Denda', 'fines' => $fines, 'status' => $status]);
-}
-
-function fine_paid_submit(int $id): void
-{
-    try {
-        fine_mark_paid(current_user()['id'], $id);
-        flash('success', 'Denda ditandai lunas.');
-    } catch (UserError $error) {
-        flash('danger', $error->getMessage());
-    }
-    redirect(safe_next(input('return_to'), '/petugas/denda'));
-}
 
 function reservation_index(): void
 {

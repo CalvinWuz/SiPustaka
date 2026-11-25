@@ -46,7 +46,7 @@
                             <button type="submit" class="btn-small btn-secondary">Hilang</button>
                         </form>
                     <?php elseif ($loan['fine_id'] && $loan['fine_status'] === 'unpaid'): ?>
-                        <form method="post" action="<?= e(url('/petugas/denda/' . $loan['fine_id'] . '/lunas')) ?>">
+                        <form method="post" action="<?= e(url('/petugas/tagihan/' . $loan['fine_id'] . '/lunas')) ?>">
                             <?= csrf_field() ?><input type="hidden" name="return_to" value="<?= e($returnTo) ?>">
                             <button type="submit" class="btn-small btn-secondary">Tandai lunas</button>
                         </form>

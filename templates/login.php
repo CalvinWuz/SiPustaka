@@ -13,5 +13,5 @@
         </label>
         <button type="submit">Masuk</button>
     </form>
-    <p class="small muted">Belum punya akun? <a href="<?= e(url('/daftar')) ?>">Daftar sebagai anggota</a>. Lupa password? Hubungi petugas perpustakaan.</p>
+    <p class="small muted">Belum punya akun? <a href="<?= e(url('/daftar')) ?>">Daftar sebagai anggota</a>. <a href="<?= e(url('/lupa-password')) ?>">Lupa password?</a></p>
 </div>

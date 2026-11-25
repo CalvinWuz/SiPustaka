@@ -29,6 +29,7 @@
         </dl>
 
         <div class="actions-row">
+            <?php if ($book['buy_url']): ?><p><a class="btn btn-small btn-secondary" rel="noopener nofollow sponsored" href="<?= e(url('/buku/' . $book['id'] . '/beli')) ?>">Beli buku ini</a> <span class="muted small">Tautan toko mitra; kami bisa menerima komisi.</span></p><?php endif; ?>
             <?php if ($user === null): ?>
                 <p class="muted small"><a href="<?= e(url('/masuk', ['next' => '/buku/' . $book['id']])) ?>">Masuk</a> sebagai anggota untuk mengajukan peminjaman.</p>
             <?php elseif ($mine !== null): ?>

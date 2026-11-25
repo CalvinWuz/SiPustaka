@@ -16,13 +16,10 @@ declare(strict_types=1);
  */
 
 const SETTINGS_SCHEMA = [
-    'loan_period_days' => ['Durasi pinjam (hari)', 1, 60],
-    'max_active_loans' => ['Maksimal buku per anggota (pengajuan + pinjaman + reservasi)', 1, 20],
-    'max_renewals' => ['Maksimal perpanjangan per pinjaman', 0, 5],
-    'max_reservations' => ['Maksimal reservasi aktif per anggota', 0, 10],
     'pickup_days' => ['Batas waktu pengambilan setelah disetujui (hari)', 1, 14],
     'fine_per_day' => ['Denda per hari per buku (Rp)', 0, 100000],
     'lost_book_fee' => ['Biaya buku hilang (Rp)', 0, 10000000],
+    'audit_retention_days' => ['Retensi audit log (hari)', 90, 3650],
 ];
 
 const COPY_STATUS_LABELS = [
@@ -62,6 +59,12 @@ function settings(): array
     return $values;
 }
 
+/** Kebijakan umum + batas paket anggota saat ini. Semua dari database. */
+function rules_for(int $memberId): array
+{
+    return array_merge(settings(), plan_for($memberId));
+}
+
 function add_days(string $date, int $days): string
 {
     return (new DateTimeImmutable($date))->modify("+{$days} days")->format('Y-m-d');
@@ -84,12 +87,15 @@ function rupiah(int|string|null $amount): string
 /** Kunci baris anggota. Hanya akun anggota yang aktif yang boleh bertransaksi. */
 function lock_member(int $memberId): array
 {
-    $member = q_one('SELECT id, role, status FROM users WHERE id = ? FOR UPDATE', [$memberId]);
+    $member = q_one('SELECT id, role, status, email_verified_at FROM users WHERE id = ? FOR UPDATE', [$memberId]);
     if ($member === null || $member['role'] !== 'member') {
         throw new UserError('Akun anggota tidak ditemukan.');
     }
     if ($member['status'] !== 'active') {
         throw new UserError('Akun anggota sedang dinonaktifkan.');
+    }
+    if ($member['email_verified_at'] === null) {
+        throw new UserError('Email belum diverifikasi.');
     }
     return $member;
 }
@@ -101,7 +107,7 @@ function member_standing(int $memberId): array
         "SELECT
             (SELECT COUNT(*) FROM loans WHERE member_id = ? AND status IN ('pending', 'approved', 'borrowed')) AS open_loans,
             (SELECT COUNT(*) FROM loans WHERE member_id = ? AND status = 'borrowed' AND due_date < ?) AS overdue,
-            (SELECT COALESCE(SUM(amount), 0) FROM fines WHERE member_id = ? AND status = 'unpaid') AS unpaid,
+            (SELECT COALESCE(SUM(amount), 0) FROM invoices WHERE member_id = ? AND kind = 'fine' AND status = 'unpaid') AS unpaid,
             (SELECT COUNT(*) FROM reservations WHERE member_id = ? AND status = 'active') AS reservations",
         [$memberId, $memberId, today(), $memberId, $memberId]
     );
@@ -184,7 +190,7 @@ function release_copy(int $copyId, ?int $actorId): void
 /** Anggota mengajukan peminjaman satu judul. Eksemplar dipilih saat disetujui. */
 function loan_request(int $memberId, int $bookId): int
 {
-    $rules = settings();
+    $rules = rules_for($memberId);
     try {
         return db_transaction(function () use ($memberId, $bookId, $rules): int {
             lock_member($memberId);
@@ -240,7 +246,7 @@ function loan_cancel_by_member(int $memberId, int $loanId): void
 /** Perpanjangan oleh anggota pemilik pinjaman. */
 function loan_renew(int $memberId, int $loanId): string
 {
-    $rules = settings();
+    $rules = rules_for($memberId);
     return db_transaction(function () use ($memberId, $loanId, $rules): string {
         $loan = q_one('SELECT id, book_id, status, due_date, renew_count FROM loans WHERE id = ? AND member_id = ? FOR UPDATE', [$loanId, $memberId]);
         if ($loan === null) {
@@ -269,7 +275,7 @@ function loan_renew(int $memberId, int $loanId): string
 /** Reservasi hanya untuk buku yang semua eksemplarnya sedang tidak tersedia. */
 function reservation_create(int $memberId, int $bookId): int
 {
-    $rules = settings();
+    $rules = rules_for($memberId);
     try {
         return db_transaction(function () use ($memberId, $bookId, $rules): int {
             lock_member($memberId);
@@ -389,8 +395,7 @@ function loan_reject(int $staffId, int $loanId, string $reason): void
 /** Pengambilan buku: approved → borrowed. Syarat anggota dicek ulang. */
 function loan_pickup(int $staffId, int $loanId): string
 {
-    $rules = settings();
-    return db_transaction(function () use ($staffId, $loanId, $rules): string {
+    return db_transaction(function () use ($staffId, $loanId): string {
         $loan = lock_loan_for_staff($loanId);
         if ($loan['status'] !== 'approved') {
             throw new UserError('Hanya pengajuan yang sudah disetujui yang bisa diambil.');
@@ -404,8 +409,9 @@ function loan_pickup(int $staffId, int $loanId): string
         if ($copy['status'] !== 'on_hold') {
             throw new UserError('Status eksemplar tidak sesuai. Periksa data eksemplar.');
         }
+        $rules = rules_for((int) $loan['member_id']); // durasi & diskon mengikuti paket saat diambil
         $due = add_days(today(), $rules['loan_period_days']);
-        q("UPDATE loans SET status = 'borrowed', borrowed_at = ?, issued_by = ?, due_date = ? WHERE id = ? AND status = 'approved'", [now(), $staffId, $due, $loanId]);
+        q("UPDATE loans SET status = 'borrowed', borrowed_at = ?, issued_by = ?, due_date = ?, fine_discount = ? WHERE id = ? AND status = 'approved'", [now(), $staffId, $due, $rules['fine_discount'], $loanId]);
         q("UPDATE book_copies SET status = 'borrowed' WHERE id = ?", [(int) $copy['id']]);
         audit('loan.picked_up', 'loan', $loanId, ['due_date' => $due]);
         return $due;
@@ -443,14 +449,14 @@ function loan_close(int $staffId, int $loanId, bool $lost): int
 
         $late = days_late($loan['due_date'], today());
         $lostFee = $lost ? $rules['lost_book_fee'] : 0;
-        $amount = $late * $rules['fine_per_day'] + $lostFee;
+        $amount = intdiv($late * $rules['fine_per_day'] * (100 - (int) $loan['fine_discount']), 100) + $lostFee;
         q(
             "UPDATE loans SET status = ?, returned_at = ?, closed_by = ? WHERE id = ? AND status = 'borrowed'",
             [$lost ? 'lost' : 'returned', now(), $staffId, $loanId]
         );
         if ($amount > 0) {
             q(
-                "INSERT INTO fines (loan_id, member_id, amount, late_days, lost_fee, status, created_at) VALUES (?, ?, ?, ?, ?, 'unpaid', ?)",
+                "INSERT INTO invoices (kind, loan_id, member_id, amount, late_days, lost_fee, status, created_at) VALUES ('fine', ?, ?, ?, ?, ?, 'unpaid', ?)",
                 [$loanId, (int) $loan['member_id'], $amount, $late, $lostFee, now()]
             );
         }
@@ -464,19 +470,26 @@ function loan_close(int $staffId, int $loanId, bool $lost): int
     });
 }
 
-/** Pembayaran disimulasikan: petugas menandai denda lunas. */
-function fine_mark_paid(int $staffId, int $fineId): void
+/** Cron: batalkan pengajuan yang lewat batas ambil dan lepas eksemplarnya. */
+function loans_expire_unclaimed(): int
 {
-    db_transaction(function () use ($staffId, $fineId): void {
-        $updated = q("UPDATE fines SET status = 'paid', paid_at = ?, received_by = ? WHERE id = ? AND status = 'unpaid'", [now(), $staffId, $fineId]);
-        if ($updated->rowCount() !== 1) {
-            if (q_one('SELECT id FROM fines WHERE id = ?', [$fineId]) === null) {
-                throw new HttpException('', 404);
+    $count = 0;
+    foreach (q_all("SELECT id FROM loans WHERE status = 'approved' AND pickup_deadline < ? ORDER BY id", [today()]) as $row) {
+        $loanId = (int) $row['id'];
+        $count += db_transaction(function () use ($loanId): int {
+            $loan = lock_loan_for_staff($loanId);
+            // Dicek ulang setelah dikunci: bisa saja baru diambil pustakawan.
+            if ($loan['status'] !== 'approved' || $loan['pickup_deadline'] >= today()) {
+                return 0;
             }
-            throw new UserError('Denda ini sudah lunas.');
-        }
-        audit('fine.paid', 'fine', $fineId);
-    });
+            q("UPDATE loans SET status = 'cancelled' WHERE id = ?", [$loanId]);
+            q('SELECT id FROM book_copies WHERE id = ? FOR UPDATE', [(int) $loan['copy_id']]);
+            release_copy((int) $loan['copy_id'], null);
+            audit('loan.expired', 'loan', $loanId, ['deadline' => $loan['pickup_deadline']]);
+            return 1;
+        });
+    }
+    return $count;
 }
 
 /* --------------------------- Buku dan eksemplar --------------------------- */

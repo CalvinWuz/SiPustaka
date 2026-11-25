@@ -17,10 +17,14 @@ require APP_ROOT . '/src/security.php';
 require APP_ROOT . '/src/validation.php';
 require APP_ROOT . '/src/library.php';
 require APP_ROOT . '/src/upload.php';
+require APP_ROOT . '/src/mailer.php';
+require APP_ROOT . '/src/billing.php';
 require APP_ROOT . '/src/handlers/public.php';
 require APP_ROOT . '/src/handlers/account.php';
 require APP_ROOT . '/src/handlers/staff.php';
 require APP_ROOT . '/src/handlers/admin.php';
+require APP_ROOT . '/src/handlers/billing.php';
+require APP_ROOT . '/src/handlers/email.php';
 require APP_ROOT . '/src/routes.php';
 
 $timezone = (string) config('APP_TIMEZONE', 'Asia/Jakarta');

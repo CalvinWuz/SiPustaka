@@ -6,9 +6,10 @@ Bahan untuk bagian 2 laporan dokumentasi (LO 1: Describe Web Technology Environm
 
 | Lapisan | Teknologi | Alasan |
 | --- | --- | --- |
-| Web server | Apache 2.4 (XAMPP) dengan `mod_rewrite`; server bawaan PHP untuk test | Sudah dipakai di kelas (Task 2) sehingga kelompok pasangan bisa menjalankan tanpa setup tambahan |
-| Bahasa | PHP 8.2+ native (diuji di 8.2.4 dan 8.5.6), tanpa framework dan tanpa Composer | Sesuai materi kelas (template TP1 dan Task 2 memakai PHP native). Setiap kontrol keamanan (CSRF, session, RBAC, rate limit) ditulis eksplisit sehingga mudah dijelaskan dan di-review white-box. Tidak ada dependensi pihak ketiga yang perlu diaudit |
-| Database | MariaDB 10.4 (XAMPP), kompatibel MySQL 8 | Mendukung transaksi InnoDB, row locking (`FOR UPDATE`), foreign key, CHECK constraint, dan generated column untuk UNIQUE bersyarat |
+| Web server | Apache 2.4 dengan `mod_rewrite`, di container `web` | Sesuai ketentuan stack kelas |
+| Bahasa | PHP 8.4 native (diuji juga di 8.2 dan 8.5), tanpa Node, Laravel, atau Composer | Sesuai ketentuan kelas; setiap kontrol keamanan ditulis eksplisit sehingga mudah di-review white-box |
+| Database | MySQL 8.4 di container `db` | Transaksi InnoDB, row locking, foreign key, CHECK, generated column |
+| Kemasan | Dockerfile + Docker Compose | Lingkungan sama untuk semua anggota dan kelompok pasangan |
 | Akses DB | PDO + `pdo_mysql`, prepared statement asli (`ATTR_EMULATE_PREPARES=false`) | Parameter dikirim terpisah dari SQL sehingga input tidak bisa mengubah struktur query |
 | Session | Session bawaan PHP (file di server), cookie `PERPUS_SID` | Mekanisme standar yang terpelihara; ID 128 bit dari CSPRNG; tidak membuat token sendiri |
 | Password | `password_hash` bcrypt cost 12 | API standar PHP, salt otomatis, bisa di-upgrade lewat `password_needs_rehash` |
@@ -94,7 +95,11 @@ Contoh konkret, anggota mengajukan peminjaman:
 | `book_copies` | Eksemplar fisik, kode, kondisi, status | Status hanya berubah lewat alur pinjam |
 | `loans` | Pengajuan sampai pengembalian | UNIQUE `held_copy_id` & `open_key`, CHECK konsistensi status |
 | `reservations` | Antrean reservasi | UNIQUE `active_key` (satu reservasi aktif per judul per anggota) |
-| `fines` | Denda per pinjaman | Dihitung server; status `unpaid/paid` |
+| `plans` | Harga dan batas Basic/Premium | Hanya admin |
+| `invoices` | Tagihan denda dan langganan | Jumlah dihitung server; satu tagihan langganan terbuka per anggota |
+| `subscriptions`, `payment_events` | Masa Premium, event callback | Aplikasi hanya bisa menambah; `event_id` unik |
+| `email_tokens` | Token verifikasi/reset | Hanya hash |
+| `reminders`, `buy_clicks` | Penanda pengingat, klik tautan beli | Tanpa data pribadi |
 | `settings` | Kebijakan (durasi, kuota, tarif) | Hanya admin; nilai dibatasi rentang aman |
 | `audit_logs` | Jejak aksi penting | Append-only bagi aplikasi |
 | `rate_limit_hits` | Jejak percobaan untuk rate limit/lockout | Email disimpan sebagai hash SHA-256 |

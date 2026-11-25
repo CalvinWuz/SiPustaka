@@ -10,7 +10,7 @@ const PERMISSIONS = [
     'librarian' => ['account.self', 'history.own', 'staff.area', 'catalog.manage', 'members.view', 'loans.manage'],
     'admin' => [
         'account.self', 'history.own', 'staff.area', 'catalog.manage', 'members.view', 'loans.manage',
-        'admin.users', 'admin.settings', 'admin.audit',
+        'admin.users', 'admin.settings', 'admin.audit', 'admin.reports',
     ],
 ];
 
@@ -50,7 +50,17 @@ function session_boot(): void
         'httponly' => true,
         'samesite' => 'Lax',
     ]);
-    session_start();
+    // Pengunjung anonim tidak dibuatkan session; session baru dimulai saat form
+    // butuh CSRF, ada pesan flash, atau login (lihat session_ensure).
+    $_SESSION = [];
+    if (isset($_COOKIE['PERPUS_SID'])) {
+        session_ensure();
+    }
+    register_shutdown_function(static function (): void {
+        if (session_status() === PHP_SESSION_ACTIVE && $_SESSION === []) {
+            session_destroy(); // cookie acak/kosong tidak menumpuk file session
+        }
+    });
 
     $now = time();
     if (isset($_SESSION['uid'])) {
@@ -61,7 +71,16 @@ function session_boot(): void
             flash('info', 'Sesi kamu sudah berakhir. Silakan masuk lagi.');
         }
     }
-    $_SESSION['last_seen'] = $now;
+    if (isset($_SESSION['uid'])) {
+        $_SESSION['last_seen'] = $now;
+    }
+}
+
+function session_ensure(): void
+{
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        session_start();
+    }
 }
 
 /** Hapus session lama di server dan cookie-nya, lalu mulai session kosong baru. */
@@ -78,6 +97,7 @@ function session_restart_fresh(): void
 /** @param array{id:int|string, session_version:int|string} $user */
 function login_user(array $user): void
 {
+    session_ensure();
     session_regenerate_id(true); // cegah session fixation
     $_SESSION = [
         'uid' => (int) $user['id'],
@@ -107,7 +127,7 @@ function current_user(): ?array
         return null;
     }
     $row = q_one(
-        'SELECT id, name, email, phone, role, status, must_change_password, session_version, last_login_at, created_at
+        'SELECT id, name, email, phone, role, status, must_change_password, session_version, email_verified_at, last_login_at, created_at
          FROM users WHERE id = ?',
         [$uid]
     );
@@ -125,6 +145,7 @@ function current_user(): ?array
  * ---------------------------------------------------------------------- */
 function csrf_token(): string
 {
+    session_ensure();
     if (!isset($_SESSION['csrf']) || !is_string($_SESSION['csrf'])) {
         $_SESSION['csrf'] = bin2hex(random_bytes(32));
     }
@@ -226,8 +247,9 @@ function dispatch(array $routes): never
             throw new LogicException("Route {$pattern} tidak punya aturan akses"); // deny by default
         }
 
-        // 1. CSRF untuk semua request yang mengubah data.
-        if ($method !== 'GET' && !csrf_valid()) {
+        // 1. CSRF untuk semua request yang mengubah data. Webhook tidak memakai
+        //    cookie; keasliannya dicek dengan HMAC di handler.
+        if ($method !== 'GET' && $access !== 'webhook' && !csrf_valid()) {
             audit('security.csrf_rejected', null, null, ['path' => $path]);
             abort(403);
         }
@@ -238,7 +260,7 @@ function dispatch(array $routes): never
             if ($user !== null) {
                 redirect(home_for($user['role']));
             }
-        } elseif ($access !== 'public') {
+        } elseif ($access !== 'public' && $access !== 'webhook') {
             if ($user === null) {
                 if ($method === 'GET') {
                     redirect('/masuk?next=' . rawurlencode($path));
@@ -249,6 +271,10 @@ function dispatch(array $routes): never
                 audit('authz.denied', null, null, ['path' => $path, 'method' => $method, 'need' => $access]);
                 abort(403);
             }
+            // Anggota yang emailnya belum terverifikasi hanya bisa melihat katalog.
+            if ($user['role'] === 'member' && $user['email_verified_at'] === null && !in_array($handler, ['verify_notice', 'verify_resend', 'logout_submit'], true)) {
+                redirect('/verifikasi-email');
+            }
             // Password sementara wajib diganti sebelum memakai fitur lain.
             if ((int) $user['must_change_password'] === 1 && !in_array($handler, ['password_form', 'password_submit', 'logout_submit'], true)) {
                 flash('warning', 'Ganti password sementara kamu terlebih dahulu.');
@@ -258,7 +284,12 @@ function dispatch(array $routes): never
             if (str_starts_with($access, 'admin.')) {
                 $reauthAge = time() - (int) ($_SESSION['reauth_at'] ?? 0);
                 if ($reauthAge > config_int('ADMIN_REAUTH_SECONDS', 900)) {
-                    redirect('/konfirmasi-password?next=' . rawurlencode($method === 'GET' ? $path : '/admin/pengguna'));
+                    if ($method !== 'GET') {
+                        // Isi form tidak disimpan atau dikirim ulang otomatis; pengguna
+                        // dikembalikan ke halaman asalnya dan diberi tahu.
+                        flash('warning', 'Aksi belum dijalankan. Konfirmasi password, lalu ulangi aksinya.');
+                    }
+                    redirect('/konfirmasi-password?next=' . rawurlencode($method === 'GET' ? $path : implode('/', array_slice(explode('/', $path), 0, 3))));
                 }
             }
         }

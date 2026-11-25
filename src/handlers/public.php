@@ -182,22 +182,25 @@ function register_submit(): void
         render('register', ['title' => 'Daftar anggota', 'errors' => ['form' => 'Terlalu banyak pendaftaran dari jaringan ini. Coba lagi nanti.'], 'old' => $old], 429);
     }
 
+    // Hash dihitung sebelum tahu email sudah ada atau belum, dan respons kedua
+    // kasus identik, jadi form daftar tidak membocorkan email terdaftar.
+    $hash = hash_password($password);
     try {
         // Role dan status ditentukan server, bukan dari form.
         q(
             "INSERT INTO users (name, email, phone, password_hash, role, status) VALUES (?, ?, ?, ?, 'member', 'active')",
-            [$name, $email, $phone, hash_password($password)]
+            [$name, $email, $phone, $hash]
         );
+        $userId = (int) db()->lastInsertId();
+        audit('auth.registered', 'user', $userId, [], $userId);
+        send_verification($userId, $email);
     } catch (PDOException $error) {
-        if (is_duplicate_key($error)) {
-            $errors['email'] = 'Email ini tidak bisa dipakai untuk mendaftar. Jika sudah punya akun, silakan masuk.';
-            render('register', ['title' => 'Daftar anggota', 'errors' => $errors, 'old' => $old], 422);
+        if (!is_duplicate_key($error)) {
+            throw $error;
         }
-        throw $error;
+        send_mail($email, 'Pendaftaran SiPustaka', ['Ada yang mencoba mendaftar dengan email ini, padahal akunnya sudah ada.', 'Jika itu kamu, silakan masuk atau gunakan fitur lupa password.']);
     }
-    $userId = (int) db()->lastInsertId();
-    audit('auth.registered', 'user', $userId, [], $userId);
-    flash('success', 'Pendaftaran berhasil. Silakan masuk dengan akun barumu.');
+    flash('success', 'Pendaftaran diterima. Cek email untuk langkah berikutnya, lalu masuk.');
     redirect('/masuk');
 }
 

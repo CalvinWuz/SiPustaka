@@ -120,10 +120,47 @@ function isbn_is_valid(string $isbn): bool
     return false;
 }
 
-const COMMON_PASSWORDS = [
-    'password', 'password1', 'password123', '1234567890', '12345678910', 'qwertyuiop',
-    'perpustakaan', 'perpustakaan123', 'iloveyou123', 'administrator', 'admin12345', 'bismillah123',
+/** Kata dasar yang terlalu umum, dicocokkan setelah angka, simbol, dan leetspeak dibuang. */
+const COMMON_PASSWORD_WORDS = [
+    'abcdef', 'abcdefgh', 'abcdefghij', 'admin', 'administrator', 'agustus', 'akusayangkamu', 'alhamdulillah', 'allahuakbar', 'android',
+    'anggota', 'apache', 'april', 'arema', 'arsenal', 'asdfghjkl', 'assalamualaikum', 'astagfirullah', 'autumn', 'avengers',
+    'ayahku', 'bahagia', 'bali', 'bandung', 'barcelona', 'baseball', 'basketball', 'batman', 'belajar', 'bidadari',
+    'binus', 'binusian', 'binusuniversity', 'bismillah', 'buku', 'bukuku', 'changeme', 'charlie', 'chelsea', 'cinta',
+    'cintaku', 'coba', 'cobacoba', 'computer', 'daniel', 'database', 'default', 'denpasar', 'desember', 'developer',
+    'doraemon', 'dragon', 'dragonball', 'facebook', 'februari', 'football', 'freedom', 'freefire', 'ganti', 'gantipassword',
+    'garuda', 'google', 'guest', 'harley', 'hello', 'helloworld', 'hockey', 'hunter', 'ibuku', 'iloveyou',
+    'indonesia', 'indonesiaraya', 'instagram', 'insyaallah', 'internet', 'iphone', 'ironman', 'jakarta', 'januari', 'jennifer',
+    'jessica', 'jordan', 'jumat', 'kamis', 'kampus', 'katasandi', 'keluarga', 'keluargaku', 'killer', 'komputer',
+    'kuliah', 'laptop', 'letmein', 'librarian', 'library', 'liverpool', 'localhost', 'login', 'loveyou', 'mahasiswa',
+    'makassar', 'malaikat', 'mamaku', 'manchester', 'manchesterunited', 'maret', 'master', 'matthew', 'medan', 'member',
+    'merdeka', 'michael', 'microsoft', 'minecraft', 'minggu', 'mobilelegend', 'mobilelegends', 'monkey', 'muhammad', 'mustang',
+    'mysql', 'naruto', 'november', 'oktober', 'pangeran', 'papaku', 'passwd', 'password', 'perpustakaan', 'persib',
+    'persija', 'petugas', 'phpmyadmin', 'pinjam', 'pinjambuku', 'pokemon', 'princess', 'programmer', 'programming', 'pubgmobile',
+    'pustakawan', 'putri', 'qazwsxedc', 'qwerty', 'qwertyuiop', 'rabu', 'rahasia', 'ranger', 'realmadrid', 'root',
+    'sabtu', 'samsung', 'sandi', 'sasuke', 'sayang', 'sayangkamu', 'sayangku', 'secret', 'secure', 'secureprogramming',
+    'security', 'sekolah', 'selamat', 'selamatdatang', 'selasa', 'semangat', 'semarang', 'senin', 'september', 'shadow',
+    'sipustaka', 'soccer', 'spiderman', 'spring', 'starwars', 'subhanallah', 'sukses', 'summer', 'sunshine', 'superman',
+    'surabaya', 'telegram', 'test', 'tester', 'testing', 'thomas', 'tiktok', 'trustno', 'twitter', 'ujicoba',
+    'universitas', 'user', 'valorant', 'welcome', 'whatever', 'whatsapp', 'windows', 'winter', 'xampp', 'yogyakarta',
+    'youtube', 'zxcvbnm',
 ];
+
+/** Menolak "P@ssw0rd123!", "Admin-2026!!", "1234567890", "aaaaaaaaaa", dan sejenisnya. */
+function is_common_password(string $password): bool
+{
+    $lower = mb_strtolower($password);
+    if (preg_match('/^\d+$/', $lower) === 1 || preg_match('/^(.{1,4})\1+$/us', $lower) === 1) {
+        return true; // hanya angka, atau pola pendek yang diulang
+    }
+    $leet = ['@' => 'a', '4' => 'a', '3' => 'e', '1' => 'i', '0' => 'o', '$' => 's', '5' => 's', '7' => 't'];
+    $stem = preg_replace('/^[\d\W_]+|[\d\W_]+$/', '', $lower) ?? '';
+    foreach ([$lower, $stem, strtr($stem, $leet), strtr($lower, $leet)] as $candidate) {
+        if (in_array(preg_replace('/[^a-z]+/', '', $candidate), COMMON_PASSWORD_WORDS, true)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 /**
  * Password baru: 10 sampai 72 byte (batas bcrypt), bukan password umum,
@@ -141,7 +178,7 @@ function v_new_password(array &$errors, string $field = 'password', string $conf
         $errors[$field] = 'Password maksimal 72 byte.';
         return null;
     }
-    if (!mb_check_encoding($value, 'UTF-8') || in_array(mb_strtolower($value), COMMON_PASSWORDS, true)) {
+    if (!mb_check_encoding($value, 'UTF-8') || is_common_password($value)) {
         $errors[$field] = 'Password terlalu mudah ditebak. Gunakan kalimat atau kombinasi yang lebih panjang.';
         return null;
     }

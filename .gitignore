@@ -21,3 +21,5 @@ tests/output/
 # Cover hasil upload (data runtime)
 storage/covers/*
 !storage/covers/.gitkeep
+storage/mail/*
+!storage/mail/.gitkeep

@@ -1,0 +1,82 @@
+name: sipustaka
+
+x-app: &app
+  build: .
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  depends_on:
+    db:
+      condition: service_healthy
+
+x-env: &env
+  APP_ENV: ${APP_ENV:-production}
+  APP_BASE_PATH: ""
+  APP_TIMEZONE: Asia/Jakarta
+  APP_URL: ${APP_URL:-http://127.0.0.1:8080}
+  BUY_DOMAINS: ${BUY_DOMAINS:-www.gramedia.com,www.tokopedia.com,shopee.co.id}
+  DB_HOST: db
+  DB_PORT: "3306"
+  DB_NAME: perpustakaan
+  DB_USER: perpus_app
+  DB_PASSWORD: ${DB_PASSWORD:?isi DB_PASSWORD di .env}
+
+services:
+  web:
+    <<: *app
+    ports:
+      # Hanya bisa dibuka dari laptop sendiri.
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    environment:
+      <<: *env
+      PAYMENT_SECRET: ${PAYMENT_SECRET:?isi PAYMENT_SECRET di .env}
+    volumes:
+      - covers:/var/www/app/storage/covers
+      - mail:/var/www/app/storage/mail
+    networks: [internal, edge]
+
+  # Pengingat, batal otomatis, pembersihan, dan retensi audit tiap 10 menit.
+  # Password pemeliharaan hanya ada di sini, tidak di container web.
+  cron:
+    <<: *app
+    command: ["sh", "-c", "while true; do php bin/cron.php; sleep 600; done"]
+    environment:
+      <<: *env
+      MAINT_DB_PASSWORD: ${MAINT_DB_PASSWORD:?isi MAINT_DB_PASSWORD di .env}
+    volumes:
+      - mail:/var/www/app/storage/mail
+    networks: [internal]
+
+  db:
+    build:
+      context: .
+      dockerfile: docker/mysql.Dockerfile
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?isi DB_ROOT_PASSWORD di .env}
+      MYSQL_DATABASE: perpustakaan
+      APP_DB_PASSWORD: ${DB_PASSWORD:?isi DB_PASSWORD di .env}
+      MAINT_DB_PASSWORD: ${MAINT_DB_PASSWORD:?isi MAINT_DB_PASSWORD di .env}
+    volumes:
+      - dbdata:/var/lib/mysql
+    healthcheck:
+      # Login sebagai perpus_app lewat TCP: sehat berarti schema, user, dan
+      # izin sudah benar-benar terpasang, bukan sekadar server menyala.
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$APP_DB_PASSWORD\" mysql -h 127.0.0.1 -u perpus_app perpustakaan -e 'SELECT 1 FROM settings LIMIT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    security_opt: ["no-new-privileges:true"]
+    # Port database sengaja tidak dipublikasikan.
+    networks: [internal]
+    restart: unless-stopped
+
+networks:
+  internal:
+    internal: true
+  edge:
+
+volumes:
+  dbdata:
+  covers:
+  mail:

@@ -20,7 +20,7 @@ function admin_users_index(array $errors = [], array $old = [], int $status = 20
     $role = USER_ROLE_FILTERS[$filter] ?? '';
     $users = q_all(
         "SELECT u.id, u.name, u.email, u.role, u.status, u.must_change_password, u.last_login_at, u.created_at,
-                (SELECT COALESCE(SUM(f.amount), 0) FROM fines f WHERE f.member_id = u.id AND f.status = 'unpaid') AS unpaid
+                (SELECT COALESCE(SUM(f.amount), 0) FROM invoices f WHERE f.member_id = u.id AND f.kind = 'fine' AND f.status = 'unpaid') AS unpaid
          FROM users u
          WHERE (? = '' OR u.role = ?) AND (? = '' OR u.name LIKE ? OR u.email LIKE ?)
          ORDER BY FIELD(u.role, 'admin', 'librarian', 'member'), u.name LIMIT 300",
@@ -43,7 +43,7 @@ function admin_librarian_store(): void
     try {
         // Role selalu librarian. Admin baru hanya bisa dibuat lewat bin/create-admin.php.
         q(
-            "INSERT INTO users (name, email, password_hash, role, status, must_change_password) VALUES (?, ?, ?, 'librarian', 'active', 1)",
+            "INSERT INTO users (name, email, password_hash, role, status, must_change_password, email_verified_at) VALUES (?, ?, ?, 'librarian', 'active', 1, NOW())",
             [$name, $email, hash_password($password)]
         );
     } catch (PDOException $error) {

@@ -7,7 +7,7 @@
     <a class="stat" href="<?= e(url('/petugas/pinjaman', ['status' => 'dipinjam'])) ?>"><span class="muted small">Sedang dipinjam</span><strong><?= e($stats['borrowed']) ?></strong></a>
     <a class="stat" href="<?= e(url('/petugas/pinjaman', ['status' => 'terlambat'])) ?>"><span class="muted small">Terlambat</span><strong><?= e($stats['overdue']) ?></strong></a>
     <a class="stat" href="<?= e(url('/petugas/reservasi')) ?>"><span class="muted small">Antrean reservasi</span><strong><?= e($stats['reservations']) ?></strong></a>
-    <a class="stat" href="<?= e(url('/petugas/denda')) ?>"><span class="muted small">Denda belum lunas</span><strong><?= e(rupiah($stats['unpaid'])) ?></strong></a>
+    <a class="stat" href="<?= e(url('/petugas/tagihan')) ?>"><span class="muted small">Denda belum lunas</span><strong><?= e(rupiah($stats['unpaid'])) ?></strong></a>
     <div class="stat"><span class="muted small">Judul buku</span><strong><?= e($stats['books']) ?></strong></div>
     <div class="stat"><span class="muted small">Eksemplar tersedia</span><strong><?= e($stats['available']) ?></strong></div>
     <div class="stat"><span class="muted small">Anggota</span><strong><?= e($stats['members']) ?></strong></div>

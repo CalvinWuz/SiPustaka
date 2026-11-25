@@ -116,6 +116,7 @@ function send_security_headers(): void
 
 function flash(string $type, string $message): void
 {
+    session_ensure();
     $_SESSION['flash'][] = [$type, $message];
 }
 

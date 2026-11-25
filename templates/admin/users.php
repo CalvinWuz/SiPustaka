@@ -1,7 +1,7 @@
 <?php /** @var array $users @var string $filter @var string $term @var array $errors @var array $old @var array $user */ ?>
 <h1>Kelola pengguna</h1>
 <?= render_partial('admin/_nav', ['active' => 'pengguna']) ?>
-<form class="search three" method="get" action="<?= e(url('/admin/pengguna')) ?>" role="search">
+<form class="search" method="get" action="<?= e(url('/admin/pengguna')) ?>" role="search">
     <input type="search" name="q" value="<?= e($term) ?>" maxlength="100" placeholder="Cari nama atau email" aria-label="Kata kunci">
     <select name="peran" aria-label="Peran">
         <?php foreach (['semua' => 'Semua peran', 'anggota' => 'Anggota', 'pustakawan' => 'Pustakawan', 'admin' => 'Admin'] as $key => $label): ?>

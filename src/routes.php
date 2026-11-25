@@ -16,12 +16,24 @@ function routes(): array
         ['GET', '/katalog', 'catalog_index', 'public'],
         ['GET', "/buku/{$id}", 'book_show', 'public'],
         ['GET', "/sampul/{$id}", 'cover_show', 'public'],
+        ['GET', "/buku/{$id}/beli", 'buy_redirect', 'public'],
+
+        // Callback pembayaran (HMAC, tanpa cookie)
+        ['POST', '/pembayaran/callback', 'payment_callback', 'webhook'],
 
         // Autentikasi
         ['GET', '/masuk', 'login_form', 'guest'],
         ['POST', '/masuk', 'login_submit', 'guest'],
         ['GET', '/daftar', 'register_form', 'guest'],
         ['POST', '/daftar', 'register_submit', 'guest'],
+        ['GET', '/lupa-password', 'forgot_form', 'guest'],
+        ['POST', '/lupa-password', 'forgot_submit', 'guest'],
+        ['GET', '/reset-password', 'reset_form', 'public'],
+        ['POST', '/reset-password', 'reset_submit', 'public'],
+        ['GET', '/verifikasi-email', 'verify_notice', 'account.self'],
+        ['POST', '/verifikasi-email/kirim-ulang', 'verify_resend', 'account.self'],
+        ['GET', '/verifikasi-email/konfirmasi', 'verify_form', 'public'],
+        ['POST', '/verifikasi-email/konfirmasi', 'verify_submit', 'public'],
         ['POST', '/keluar', 'logout_submit', 'account.self'],
         ['GET', '/konfirmasi-password', 'reauth_form', 'account.self'],
         ['POST', '/konfirmasi-password', 'reauth_submit', 'account.self'],
@@ -33,7 +45,11 @@ function routes(): array
         ['POST', '/akun/password', 'password_submit', 'account.self'],
         ['GET', '/akun/pinjaman', 'my_loans', 'history.own'],
         ['GET', "/akun/pinjaman/{$id}", 'my_loan_show', 'history.own'],
-        ['GET', '/akun/denda', 'my_fines', 'history.own'],
+        ['GET', '/akun/tagihan', 'my_invoices', 'history.own'],
+        ['GET', "/akun/tagihan/{$id}", 'my_invoice_show', 'history.own'],
+        ['POST', "/akun/tagihan/{$id}/batal", 'my_invoice_cancel', 'loans.request'],
+        ['GET', '/akun/paket', 'my_plan', 'loans.request'],
+        ['POST', '/akun/paket/premium', 'my_plan_upgrade', 'loans.request'],
 
         // Transaksi anggota
         ['POST', "/buku/{$id}/pinjam", 'loan_request_submit', 'loans.request'],
@@ -51,8 +67,8 @@ function routes(): array
         ['POST', "/petugas/pinjaman/{$id}/batal", 'loan_cancel_submit', 'loans.manage'],
         ['POST', "/petugas/pinjaman/{$id}/kembali", 'loan_return_submit', 'loans.manage'],
         ['POST', "/petugas/pinjaman/{$id}/hilang", 'loan_lost_submit', 'loans.manage'],
-        ['GET', '/petugas/denda', 'fine_index', 'loans.manage'],
-        ['POST', "/petugas/denda/{$id}/lunas", 'fine_paid_submit', 'loans.manage'],
+        ['GET', '/petugas/tagihan', 'invoice_index', 'loans.manage'],
+        ['POST', "/petugas/tagihan/{$id}/lunas", 'invoice_cash_submit', 'loans.manage'],
         ['GET', '/petugas/reservasi', 'reservation_index', 'loans.manage'],
         ['GET', '/petugas/kategori', 'category_index', 'catalog.manage'],
         ['POST', '/petugas/kategori', 'category_store', 'catalog.manage'],
@@ -77,6 +93,10 @@ function routes(): array
         ['POST', "/admin/pengguna/{$id}/reset-password", 'admin_user_reset', 'admin.users'],
         ['GET', '/admin/pengaturan', 'admin_settings', 'admin.settings'],
         ['POST', '/admin/pengaturan', 'admin_settings_update', 'admin.settings'],
+        ['GET', '/admin/paket', 'admin_plans', 'admin.settings'],
+        ['POST', '/admin/paket', 'admin_plans_update', 'admin.settings'],
+        ['GET', '/admin/laporan', 'admin_reports', 'admin.reports'],
+        ['GET', '/admin/laporan/ekspor', 'admin_report_csv', 'admin.reports'],
         ['GET', '/admin/audit', 'admin_audit', 'admin.audit'],
     ];
 }

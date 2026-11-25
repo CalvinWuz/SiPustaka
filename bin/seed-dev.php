@@ -49,8 +49,8 @@ $books = [
 $bookIds = [];
 foreach ($books as [$title, $author, $category, $year, $isbn, $copies]) {
     q(
-        'INSERT INTO books (title, author, isbn, publisher, published_year, category_id, description) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [$title, $author, $isbn, 'Penerbit Contoh', $year, $categoryIds[$category], 'Deskripsi dummy untuk latihan aplikasi SiPustaka.']
+        'INSERT INTO books (title, author, isbn, publisher, published_year, category_id, description, buy_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [$title, $author, $isbn, 'Penerbit Contoh', $year, $categoryIds[$category], 'Deskripsi dummy untuk latihan aplikasi SiPustaka.', 'https://www.gramedia.com/']
     );
     $bookIds[] = $id = (int) db()->lastInsertId();
     copies_add($id, $copies, null);
@@ -67,7 +67,7 @@ $ids = [];
 fwrite(STDOUT, "Akun contoh (password acak, hanya untuk development):\n");
 foreach ($accounts as $key => [$name, $email, $role]) {
     $password = temp_password();
-    q('INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)', [$name, $email, hash_password($password), $role]);
+    q('INSERT INTO users (name, email, password_hash, role, email_verified_at) VALUES (?, ?, ?, ?, NOW())', [$name, $email, hash_password($password), $role]);
     $ids[$key] = (int) db()->lastInsertId();
     fwrite(STDOUT, sprintf("  %-10s %-28s %s\n", $role, $email, $password));
 }

@@ -1,0 +1,8 @@
+*
+!public
+!src
+!templates
+!bin
+!docker
+!database
+**/.DS_Store

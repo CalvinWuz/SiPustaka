@@ -13,6 +13,7 @@ CREATE TABLE users (
   role ENUM('member', 'librarian', 'admin') NOT NULL DEFAULT 'member',
   status ENUM('active', 'suspended') NOT NULL DEFAULT 'active',
   must_change_password TINYINT(1) NOT NULL DEFAULT 0,
+  email_verified_at DATETIME NULL,
   -- Dinaikkan saat ganti/reset password atau dinonaktifkan: semua sesi lama gugur.
   session_version INT UNSIGNED NOT NULL DEFAULT 1,
   last_login_at DATETIME NULL,
@@ -40,12 +41,15 @@ CREATE TABLE books (
   description TEXT NULL,
   -- Nama file acak hasil re-encode, disimpan di storage/covers (di luar public/).
   cover VARCHAR(40) NULL,
+  -- Tautan toko mitra; domain dicek allowlist di aplikasi saat simpan DAN saat redirect.
+  buy_url VARCHAR(500) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_books_isbn (isbn),
   KEY idx_books_title (title),
   KEY idx_books_author (author),
   CONSTRAINT fk_books_category FOREIGN KEY (category_id) REFERENCES categories (id) ON DELETE RESTRICT,
+  CONSTRAINT chk_books_buy_url CHECK (buy_url IS NULL OR buy_url LIKE 'https://%'),
   CONSTRAINT chk_books_year CHECK (published_year IS NULL OR published_year BETWEEN 1000 AND 2100),
   CONSTRAINT chk_books_cover CHECK (cover IS NULL OR cover REGEXP '^[a-f0-9]{32}\\.(jpg|png)$')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -101,6 +105,8 @@ CREATE TABLE loans (
   issued_by INT UNSIGNED NULL,
   due_date DATE NULL,
   renew_count TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  -- Diskon denda dikunci saat buku diambil, jadi upgrade belakangan tidak memotong denda lama.
+  fine_discount TINYINT UNSIGNED NOT NULL DEFAULT 0,
   returned_at DATETIME NULL,
   closed_by INT UNSIGNED NULL,
   -- Satu eksemplar hanya boleh dipegang satu pinjaman (approved/borrowed).
@@ -126,25 +132,102 @@ CREATE TABLE loans (
   CONSTRAINT chk_loans_closed CHECK (status NOT IN ('returned', 'lost') OR returned_at IS NOT NULL)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Denda selalu dihitung server dari tarif di settings, satu baris per pinjaman.
-CREATE TABLE fines (
+-- Batas dan harga tiap paket; hanya admin yang bisa mengubah.
+CREATE TABLE plans (
+  code ENUM('basic', 'premium') PRIMARY KEY,
+  price INT UNSIGNED NOT NULL,
+  period_days SMALLINT UNSIGNED NOT NULL,
+  max_active_loans TINYINT UNSIGNED NOT NULL,
+  loan_period_days TINYINT UNSIGNED NOT NULL,
+  max_renewals TINYINT UNSIGNED NOT NULL,
+  max_reservations TINYINT UNSIGNED NOT NULL,
+  fine_discount TINYINT UNSIGNED NOT NULL,
+  reminder_days TINYINT UNSIGNED NOT NULL,
+  CONSTRAINT chk_plans_discount CHECK (fine_discount <= 100)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO plans VALUES
+  ('basic', 0, 0, 3, 7, 1, 2, 0, 1),
+  ('premium', 25000, 30, 10, 14, 3, 5, 50, 3);
+
+-- Satu tabel tagihan untuk denda dan langganan. Jumlah selalu dihitung server.
+CREATE TABLE invoices (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  loan_id INT UNSIGNED NOT NULL,
   member_id INT UNSIGNED NOT NULL,
+  kind ENUM('fine', 'subscription') NOT NULL,
+  loan_id INT UNSIGNED NULL,
   amount INT UNSIGNED NOT NULL,
   late_days INT UNSIGNED NOT NULL DEFAULT 0,
   lost_fee INT UNSIGNED NOT NULL DEFAULT 0,
-  status ENUM('unpaid', 'paid') NOT NULL DEFAULT 'unpaid',
+  period_days SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  status ENUM('unpaid', 'paid', 'cancelled') NOT NULL DEFAULT 'unpaid',
   created_at DATETIME NOT NULL,
   paid_at DATETIME NULL,
+  paid_via ENUM('callback', 'cash') NULL,
   received_by INT UNSIGNED NULL,
-  UNIQUE KEY uq_fines_loan (loan_id),
-  KEY idx_fines_member_status (member_id, status),
-  CONSTRAINT fk_fines_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE RESTRICT,
-  CONSTRAINT fk_fines_member FOREIGN KEY (member_id) REFERENCES users (id) ON DELETE RESTRICT,
-  CONSTRAINT fk_fines_received_by FOREIGN KEY (received_by) REFERENCES users (id) ON DELETE RESTRICT,
-  CONSTRAINT chk_fines_amount CHECK (amount > 0),
-  CONSTRAINT chk_fines_paid CHECK ((status = 'paid') = (paid_at IS NOT NULL))
+  -- Satu tagihan langganan terbuka per anggota.
+  open_sub_key INT UNSIGNED AS (IF(kind = 'subscription' AND status = 'unpaid', member_id, NULL)) STORED,
+  UNIQUE KEY uq_invoices_loan (loan_id),
+  UNIQUE KEY uq_invoices_open_sub (open_sub_key),
+  KEY idx_invoices_member (member_id, kind, status),
+  KEY idx_invoices_paid (status, paid_at),
+  CONSTRAINT fk_invoices_member FOREIGN KEY (member_id) REFERENCES users (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_invoices_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_invoices_received_by FOREIGN KEY (received_by) REFERENCES users (id) ON DELETE RESTRICT,
+  CONSTRAINT chk_invoices_amount CHECK (amount > 0),
+  CONSTRAINT chk_invoices_kind CHECK ((kind = 'fine') = (loan_id IS NOT NULL)),
+  CONSTRAINT chk_invoices_paid CHECK ((status = 'paid') = (paid_at IS NOT NULL AND paid_via IS NOT NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE subscriptions (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  member_id INT UNSIGNED NOT NULL,
+  invoice_id INT UNSIGNED NOT NULL,
+  starts_at DATETIME NOT NULL,
+  ends_at DATETIME NOT NULL,
+  UNIQUE KEY uq_subscriptions_invoice (invoice_id),
+  KEY idx_subscriptions_member (member_id, ends_at),
+  CONSTRAINT fk_subscriptions_member FOREIGN KEY (member_id) REFERENCES users (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_subscriptions_invoice FOREIGN KEY (invoice_id) REFERENCES invoices (id) ON DELETE RESTRICT,
+  CONSTRAINT chk_subscriptions_range CHECK (ends_at > starts_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Event callback pembayaran; event_id UNIQUE = idempoten.
+CREATE TABLE payment_events (
+  event_id VARCHAR(64) PRIMARY KEY,
+  invoice_id INT UNSIGNED NOT NULL,
+  amount INT UNSIGNED NOT NULL,
+  received_at DATETIME NOT NULL,
+  CONSTRAINT fk_payment_events_invoice FOREIGN KEY (invoice_id) REFERENCES invoices (id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=ascii COLLATE=ascii_bin;
+
+-- Hanya hash token yang disimpan; token asli hanya ada di email.
+CREATE TABLE email_tokens (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  purpose ENUM('verify', 'reset') NOT NULL,
+  token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  created_at DATETIME NOT NULL,
+  expires_at DATETIME NOT NULL,
+  used_at DATETIME NULL,
+  UNIQUE KEY uq_email_tokens_hash (token_hash),
+  KEY idx_email_tokens_user (user_id, purpose),
+  CONSTRAINT fk_email_tokens_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Penanda pengingat yang sudah dikirim (cegah kirim ganda).
+CREATE TABLE reminders (
+  dedupe_key VARCHAR(80) PRIMARY KEY,
+  created_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=ascii COLLATE=ascii_bin;
+
+-- Klik tautan beli; tanpa data pribadi.
+CREATE TABLE buy_clicks (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  book_id INT UNSIGNED NOT NULL,
+  clicked_at DATETIME NOT NULL,
+  KEY idx_buy_clicks_book (book_id, clicked_at),
+  CONSTRAINT fk_buy_clicks_book FOREIGN KEY (book_id) REFERENCES books (id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Kebijakan yang boleh diubah admin. Semua bernilai bilangan bulat.
@@ -157,13 +240,10 @@ CREATE TABLE settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT INTO settings (name, value) VALUES
-  ('loan_period_days', 7),
-  ('max_active_loans', 3),
-  ('max_renewals', 1),
-  ('max_reservations', 2),
   ('pickup_days', 2),
   ('fine_per_day', 1000),
-  ('lost_book_fee', 100000);
+  ('lost_book_fee', 100000),
+  ('audit_retention_days', 365);
 
 -- Append-only bagi user database aplikasi (lihat grants.sql).
 CREATE TABLE audit_logs (

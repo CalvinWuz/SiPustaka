@@ -41,6 +41,9 @@ if (!extension_loaded('gd') || !extension_loaded('curl')) {
     exit(2);
 }
 
+// MySQL di container melihat koneksi dari IP gateway, jadi butuh TEST_DB_APP_HOST=%.
+$appHosts = array_values(array_unique(['localhost', '127.0.0.1', getenv('TEST_DB_APP_HOST') === '%' ? '%' : 'localhost']));
+
 echo 'PHP ' . PHP_VERSION . "\n";
 
 /* ------------------------- 1. Siapkan database uji ------------------------ */
@@ -52,7 +55,7 @@ $root->exec("USE `{$db['name']}`");
 foreach (split_sql((string) file_get_contents(APP_DIR . '/database/schema.sql')) as $statement) {
     $root->exec($statement);
 }
-foreach (['localhost', '127.0.0.1'] as $host) {
+foreach ($appHosts as $host) {
     $account = "'{$db['app_user']}'@'{$host}'";
     $root->exec("DROP USER IF EXISTS {$account}");
     $root->exec("CREATE USER {$account} IDENTIFIED BY '{$db['app_password']}'");
@@ -60,6 +63,10 @@ foreach (['localhost', '127.0.0.1'] as $host) {
     foreach (split_sql($grants) as $statement) {
         $root->exec($statement);
     }
+    $maint = "'perpus_test_maint'@'{$host}'";
+    $root->exec("DROP USER IF EXISTS {$maint}");
+    $root->exec("CREATE USER {$maint} IDENTIFIED BY '{$db['app_password']}'");
+    $root->exec(trim(str_replace(['`perpustakaan`', "'perpus_maint'@'localhost'"], ["`{$db['name']}`", $maint], split_sql((string) file_get_contents(APP_DIR . '/database/grants-maint.sql'))[0])));
 }
 $GLOBALS['__testdb'] = $root;
 
@@ -78,14 +85,14 @@ $staffHash = password_hash($staffPassword, PASSWORD_DEFAULT, ['cost' => 12]);
 $users = [];
 $addUser = static function (string $key, string $role) use (&$users, $memberHash, $memberPassword, $staffHash, $staffPassword): void {
     $staff = $role !== 'member';
-    dbexec('INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)', [ucfirst($key), "{$key}@test.local", $staff ? $staffHash : $memberHash, $role]);
+    dbexec('INSERT INTO users (name, email, password_hash, role, email_verified_at) VALUES (?, ?, ?, ?, NOW())', [ucfirst($key), "{$key}@test.local", $staff ? $staffHash : $memberHash, $role]);
     $users[$key] = ['id' => (int) $GLOBALS['__testdb']->lastInsertId(), 'email' => "{$key}@test.local", 'password' => $staff ? $staffPassword : $memberPassword];
 };
 $addUser('admin', 'admin');
 $addUser('admin2', 'admin');
 $addUser('lib', 'librarian');
 $addUser('lib2', 'librarian');
-foreach (['alice', 'bob', 'carol', 'dave', 'dbl', 'limit', 'fine', 'loser', 'holder', 'res1', 'res2', 'same', 'sus', 'pwchg', 'rl', 'csrf', 'mass', 'timeout', 'canceler'] as $key) {
+foreach (['alice', 'bob', 'carol', 'dave', 'dbl', 'limit', 'fine', 'loser', 'holder', 'res1', 'res2', 'same', 'sus', 'pwchg', 'rl', 'csrf', 'mass', 'timeout', 'canceler', 'prem', 'prem2', 'reset', 'exp', 'exp2'] as $key) {
     $addUser($key, 'member');
 }
 for ($i = 1; $i <= 8; $i++) {
@@ -97,7 +104,7 @@ $books = [
     1 => ['Buku Konkurensi', 1], 2 => ['Buku Kuota A', 2], 3 => ['Buku Kuota B', 2], 4 => ['Buku Kuota C', 2],
     5 => ['Buku Kuota D', 2], 6 => ['Buku Kuota E', 2], 7 => ['Buku Kuota F', 2], 8 => ['Buku Alur', 3],
     9 => ['Buku IDOR', 4], 10 => ['Buku Reservasi', 1], 11 => ['Buku Denda', 3], 12 => ['Buku Approve Sama', 2],
-    13 => ['Buku Lain', 3], 14 => ['Buku Sampul', 1],
+    13 => ['Buku Lain', 3], 14 => ['Buku Sampul', 1], 15 => ['Buku Premium', 12], 16 => ['Buku Lewat Batas', 1],
 ];
 $copyIds = [];
 foreach ($books as $bookId => [$title, $count]) {
@@ -144,10 +151,15 @@ $bobReservation = (int) $root->lastInsertId();
 @mkdir(__DIR__ . '/output/covers', 0700, true);
 array_map('unlink', glob(__DIR__ . '/output/covers/*') ?: []);
 $coverDir = realpath(__DIR__ . '/output/covers');
+@mkdir(__DIR__ . '/output/mail', 0700, true);
+array_map('unlink', glob(__DIR__ . '/output/mail/*.eml') ?: []);
+$mailDir = realpath(__DIR__ . '/output/mail');
+$paySecret = bin2hex(random_bytes(32));
+$secrets[] = $paySecret;
 $baseEnv = [
     'APP_ENV' => 'test', 'APP_BASE_PATH' => '', 'APP_TIMEZONE' => 'Asia/Jakarta',
     'DB_HOST' => $db['host'], 'DB_PORT' => (string) $db['port'], 'DB_NAME' => $db['name'], 'DB_SOCKET' => '',
-    'DB_USER' => $db['app_user'], 'DB_PASSWORD' => $db['app_password'], 'COVER_DIR' => $coverDir,
+    'DB_USER' => $db['app_user'], 'DB_PASSWORD' => $db['app_password'], 'COVER_DIR' => $coverDir, 'MAIL_DIR' => $mailDir, 'APP_URL' => 'http://sipustaka.test', 'PAYMENT_SECRET' => $paySecret, 'BUY_DOMAINS' => 'www.gramedia.com', 'MAINT_DB_PASSWORD' => $db['app_password'], 'MAINT_DB_USER' => 'perpus_test_maint', 'TOKEN_MAX_PER_IP' => '1000', 'FORGOT_MAX_PER_IP' => '1000',
     'SESSION_IDLE_SECONDS' => '1800', 'SESSION_ABSOLUTE_SECONDS' => '28800', 'ADMIN_REAUTH_SECONDS' => '900',
     'LOGIN_MAX_PER_IP' => '100000', 'REGISTER_MAX_PER_IP' => '100000', 'HSTS_ENABLED' => 'false',
 ];
@@ -198,7 +210,8 @@ test('Header keamanan, CSP, dan atribut cookie session', function () use ($c) {
     check($resp->header('x-content-type-options') === 'nosniff', 'nosniff tidak ada');
     check($resp->header('x-powered-by') === null, 'X-Powered-By membocorkan versi PHP');
     check(str_contains((string) $resp->header('cache-control'), 'no-store'), 'Cache-Control tanpa no-store');
-    $cookie = (string) $resp->header('set-cookie');
+    check($resp->header('set-cookie') === null, 'Pengunjung anonim dibuatkan session');
+    $cookie = (string) $c()->get('/masuk')->header('set-cookie');
     check(stripos($cookie, 'httponly') !== false && stripos($cookie, 'samesite=lax') !== false, "Cookie tanpa HttpOnly/SameSite: {$cookie}");
 });
 
@@ -218,22 +231,22 @@ test('Katalog: pencarian & filter aman dari SQL injection, sort memakai whitelis
         check_status($resp, 200, "urut={$sort}");
         check(microtime(true) - $start < 3, "urut={$sort} dieksekusi sebagai SQL (lambat)");
     }
-    check((int) dbv('SELECT COUNT(*) FROM books') === 14, 'Tabel books berubah');
+    check((int) dbv('SELECT COUNT(*) FROM books') === 16, 'Tabel books berubah');
     check_status($client->get('/katalog?q[]=x&kategori[]=1&halaman=abc&urut[]=1'), 200, 'Parameter array');
     check_status($client->get('/katalog?kategori=' . rawurlencode('1 OR 1=1')), 200, 'kategori non-angka');
 });
 
 test('Pengunjung belum login tidak bisa membuka fungsi privat', function () use ($c) {
     $client = $c();
-    foreach (['/akun', '/akun/pinjaman', '/akun/pinjaman/1', '/akun/denda', '/petugas', '/petugas/pinjaman', '/petugas/denda', '/petugas/anggota', '/admin/pengguna', '/admin/audit'] as $path) {
+    foreach (['/akun', '/akun/pinjaman', '/akun/pinjaman/1', '/akun/tagihan', '/petugas', '/petugas/pinjaman', '/petugas/tagihan', '/petugas/anggota', '/admin/pengguna', '/admin/audit'] as $path) {
         check_redirect($client->get($path), '/masuk', "GET {$path}");
     }
     $client->get('/masuk'); // token CSRF tamu yang valid
     $loans = (int) dbv('SELECT COUNT(*) FROM loans');
     check_status($client->post('/buku/8/pinjam'), 403, 'Ajukan pinjaman tanpa login');
     check_status($client->post('/petugas/buku', ['title' => 'Ilegal', 'author' => 'X']), 403, 'Tambah buku tanpa login');
-    check_status($client->post('/admin/pengaturan', ['loan_period_days' => '60']), 403, 'Ubah kebijakan tanpa login');
-    check((int) dbv('SELECT COUNT(*) FROM loans') === $loans && (int) dbv('SELECT COUNT(*) FROM books') === 14, 'Data berubah tanpa login');
+    check_status($client->post('/admin/pengaturan', ['pickup_days' => '14']), 403, 'Ubah kebijakan tanpa login');
+    check((int) dbv('SELECT COUNT(*) FROM loans') === $loans && (int) dbv('SELECT COUNT(*) FROM books') === 16, 'Data berubah tanpa login');
 });
 
 /* ============================ B. Akun & sesi ============================= */
@@ -262,7 +275,8 @@ test('Register: input tidak valid ditolak dan database tidak berubah', function 
         'password umum' => ['name' => 'A B', 'email' => 'x3@test.local', 'password' => 'password123', 'password_confirm' => 'password123'],
         'karakter kontrol' => ['name' => "A\x00B", 'email' => 'x4@test.local', 'password' => 'PasswordPanjang1', 'password_confirm' => 'PasswordPanjang1'],
         'nama array' => ['name' => ['x'], 'email' => 'x5@test.local', 'password' => 'PasswordPanjang1', 'password_confirm' => 'PasswordPanjang1'],
-        'email duplikat' => ['name' => 'A B', 'email' => 'alice@test.local', 'password' => 'PasswordPanjang1', 'password_confirm' => 'PasswordPanjang1'],
+        'password umum leet' => ['name' => 'A B', 'email' => 'x6@test.local', 'password' => 'P@ssw0rd2026!', 'password_confirm' => 'P@ssw0rd2026!'],
+        'hanya angka' => ['name' => 'A B', 'email' => 'x7@test.local', 'password' => '98765432101', 'password_confirm' => '98765432101'],
     ];
     foreach ($cases as $label => $fields) {
         check_status($client->post('/daftar', $fields), 422, $label);
@@ -379,7 +393,7 @@ test('RBAC: anggota tidak bisa memanggil aksi pustakawan/admin (termasuk menyetu
     }
     $posts = [
         "/petugas/pinjaman/{$alicePending}/setujui" => [],
-        '/petugas/denda/1/lunas' => [],
+        '/petugas/tagihan/1/lunas' => [],
         '/petugas/buku' => ['title' => 'Ilegal', 'author' => 'X'],
         '/admin/pengguna/' . $users['bob']['id'] . '/status' => ['status' => 'suspended'],
         '/admin/pengaturan' => ['loan_period_days' => '60', 'max_active_loans' => '20', 'max_renewals' => '5', 'max_reservations' => '10', 'pickup_days' => '14', 'fine_per_day' => '0', 'lost_book_fee' => '0'],
@@ -398,11 +412,11 @@ test('RBAC: pustakawan tidak bisa kelola user/kebijakan dan tidak bisa mengajuka
     check_status($lib->get('/petugas/anggota/' . $users['alice']['id']), 200, 'Lihat riwayat anggota (diizinkan)');
     check_status($lib->get('/admin/pengguna'), 403, 'GET /admin/pengguna');
     check_status($lib->get('/admin/pengaturan'), 403, 'GET /admin/pengaturan');
-    check_status($lib->post('/admin/pengaturan', ['loan_period_days' => '60']), 403, 'POST kebijakan');
+    check_status($lib->post('/admin/pengaturan', ['pickup_days' => '14']), 403, 'POST kebijakan');
     check_status($lib->post('/admin/pengguna/' . $users['alice']['id'] . '/status', ['status' => 'suspended']), 403, 'Nonaktifkan anggota');
     check_status($lib->post('/admin/pengguna/' . $users['alice']['id'] . '/reset-password'), 403, 'Reset password anggota');
     check_status($lib->post('/buku/8/pinjam'), 403, 'Pustakawan mengajukan pinjaman');
-    check(dbv('SELECT status FROM users WHERE id = ?', [$users['alice']['id']]) === 'active' && (int) dbv("SELECT value FROM settings WHERE name = 'loan_period_days'") === 7, 'Data berubah');
+    check(dbv('SELECT status FROM users WHERE id = ?', [$users['alice']['id']]) === 'active' && (int) dbv("SELECT value FROM settings WHERE name = 'pickup_days'") === 2, 'Data berubah');
 });
 
 test('Admin: tidak bisa menonaktifkan diri sendiri atau mengelola admin lain lewat UI', function () use ($as, $users) {
@@ -439,7 +453,7 @@ test('IDOR: anggota A tidak bisa melihat/memperpanjang/membatalkan data anggota 
     check_status($alice->post("/akun/pinjaman/{$bobPending}/batal"), 404, 'Batalkan pengajuan Bob');
     check_status($alice->post("/akun/reservasi/{$bobReservation}/batal"), 404, 'Batalkan reservasi Bob');
     check_status($alice->get('/akun/pinjaman/999999'), 404, 'ID tidak ada');
-    $list = $alice->get('/akun/pinjaman')->body . $alice->get('/akun/denda')->body;
+    $list = $alice->get('/akun/pinjaman')->body . $alice->get('/akun/tagihan')->body;
     check(!str_contains($list, 'B00009-002') && !str_contains($list, 'Buku Sampul'), 'Halaman Alice memuat data Bob');
     $after = [dbrow('SELECT status, due_date, renew_count FROM loans WHERE id = ?', [$bobBorrowed]), $GLOBALS['__testdb']->query("SELECT status FROM loans WHERE id = {$bobPending}")->fetchColumn(), dbv('SELECT status FROM reservations WHERE id = ?', [$bobReservation])];
     check($after === $before, 'Data Bob berubah');
@@ -465,7 +479,7 @@ test('Alur lengkap: ajukan → setujui (eksemplar ditahan) → ambil → kembali
     check(dbv('SELECT status FROM book_copies WHERE id = ?', [$copyId]) === 'borrowed', 'Status eksemplar bukan borrowed');
     check_redirect($lib->post("/petugas/pinjaman/{$loanId}/kembali"), '/petugas/pinjaman', 'Catat pengembalian');
     check($loanStatus($loanId) === 'returned' && dbv('SELECT status FROM book_copies WHERE id = ?', [$copyId]) === 'available', 'Pengembalian tidak tercatat');
-    check((int) dbv('SELECT COUNT(*) FROM fines WHERE loan_id = ?', [$loanId]) === 0, 'Denda muncul untuk pengembalian tepat waktu');
+    check((int) dbv('SELECT COUNT(*) FROM invoices WHERE loan_id = ?', [$loanId]) === 0, 'Denda muncul untuk pengembalian tepat waktu');
 });
 
 test('Penolakan: anggota melihat status Ditolak dan alasan yang di-escape', function () use ($as, $loanStatus) {
@@ -564,22 +578,22 @@ test('Denda: dihitung server (3 hari × Rp1.000), nilai dari browser diabaikan, 
     check(str_contains(flash_text($member->get('/buku/8')), 'terlambat'), 'Pengajuan saat terlambat tidak ditolak');
 
     $librarians[0]->post("/petugas/pinjaman/{$loanId}/kembali", ['fine' => '0', 'amount' => '0', 'late_days' => '0', 'fine_per_day' => '1']);
-    $fine = dbrow('SELECT id, amount, late_days, status FROM fines WHERE loan_id = ?', [$loanId]);
+    $fine = dbrow('SELECT id, amount, late_days, status FROM invoices WHERE loan_id = ?', [$loanId]);
     check($fine !== null && (int) $fine['amount'] === 3000 && (int) $fine['late_days'] === 3 && $fine['status'] === 'unpaid', 'Denda salah: ' . json_encode($fine));
-    check(str_contains($member->get('/akun/denda')->body, 'Rp3.000'), 'Denda tidak tampil di halaman anggota');
+    check(str_contains($member->get('/akun/tagihan')->body, 'Rp3.000'), 'Denda tidak tampil di halaman anggota');
 
     $member->post('/buku/8/pinjam');
     check(str_contains(flash_text($member->get('/buku/8')), 'denda Rp3.000'), 'Pengajuan saat denda belum lunas tidak ditolak');
-    check_redirect($librarians[0]->post('/petugas/denda/' . $fine['id'] . '/lunas'), '/petugas/denda', 'Tandai lunas');
-    $librarians[0]->post('/petugas/denda/' . $fine['id'] . '/lunas');
-    check(dbv('SELECT status FROM fines WHERE id = ?', [(int) $fine['id']]) === 'paid', 'Lunas tidak tersimpan');
+    check_redirect($librarians[0]->post('/petugas/tagihan/' . $fine['id'] . '/lunas'), '/petugas/tagihan', 'Tandai lunas');
+    $librarians[0]->post('/petugas/tagihan/' . $fine['id'] . '/lunas');
+    check(dbv('SELECT status FROM invoices WHERE id = ?', [(int) $fine['id']]) === 'paid', 'Lunas tidak tersimpan');
     check_redirect($member->post('/buku/8/pinjam'), '/akun/pinjaman/', 'Pengajuan setelah lunas');
 });
 
 test('Buku hilang: denda = keterlambatan + biaya hilang, eksemplar berstatus lost', function () use ($librarians, $addLoan, $day, $copyIds) {
     $loanId = $addLoan('loser', 11, 'borrowed', 'B00011-002', $day(-2));
     $librarians[1]->post("/petugas/pinjaman/{$loanId}/hilang");
-    check((int) dbv('SELECT amount FROM fines WHERE loan_id = ?', [$loanId]) === 102000, 'Denda hilang bukan Rp102.000');
+    check((int) dbv('SELECT amount FROM invoices WHERE loan_id = ?', [$loanId]) === 102000, 'Denda hilang bukan Rp102.000');
     check(dbv('SELECT status FROM book_copies WHERE id = ?', [$copyIds['B00011-002']]) === 'lost', 'Eksemplar bukan lost');
 });
 
@@ -723,6 +737,266 @@ test('XSS: markup di data buku, nama, dan pencarian ditampilkan sebagai teks', f
     check(str_contains($pages['detail publik']->body, '&lt;script&gt;alert'), 'Judul tidak di-escape seperti seharusnya');
 });
 
+/* ============================ G. Fitur brief v2 ============================ */
+
+$lastMail = static function (string $to) use ($mailDir): string {
+    $files = glob($mailDir . '/*.eml') ?: [];
+    usort($files, static fn ($a, $b) => [filemtime($b), $b] <=> [filemtime($a), $a]);
+    $best = '';
+    foreach ($files as $file) {
+        $mail = (string) file_get_contents($file);
+        if (str_contains($mail, "\nTo: {$to}\n")) {
+            $best = $mail;
+            break;
+        }
+    }
+    return $best;
+};
+$mailToken = static fn (string $to): string => preg_match('/token=([a-f0-9]{64})/', $lastMail($to), $m) === 1 ? $m[1] : '';
+
+test('Verifikasi email: sebelum verifikasi hanya katalog; token di-hash, sekali pakai, tautan dari APP_URL', function () use ($c, $password, $mailToken, $lastMail, &$secrets) {
+    $pw = $password();
+    $client = $c();
+    $client->get('/daftar');
+    check_redirect($client->post('/daftar', ['name' => 'Baru', 'email' => 'baru@test.local', 'password' => $pw, 'password_confirm' => $pw]), '/masuk', 'Daftar');
+    $token = $mailToken('baru@test.local');
+    $secrets[] = $token;
+    check($token !== '' && str_contains($lastMail('baru@test.local'), 'http://sipustaka.test/verifikasi-email'), 'Email verifikasi tidak terkirim');
+    check((int) dbv('SELECT COUNT(*) FROM email_tokens WHERE token_hash = ?', [$token]) === 0 && (int) dbv('SELECT COUNT(*) FROM email_tokens WHERE token_hash = ?', [hash('sha256', $token)]) === 1, 'Token tersimpan mentah');
+    $client->login('baru@test.local', $pw);
+    foreach (['/akun', '/akun/pinjaman', '/akun/paket'] as $path) {
+        check_redirect($client->get($path), '/verifikasi-email', $path);
+    }
+    $client->get('/verifikasi-email');
+    check_redirect($client->post('/buku/13/pinjam'), '/verifikasi-email', 'Pinjam sebelum verifikasi');
+    check_status($client->get('/katalog'), 200, 'Katalog');
+    check_status($client->get('/verifikasi-email/konfirmasi?token=' . $token), 200, 'GET konfirmasi');
+    check(dbv("SELECT email_verified_at FROM users WHERE email = 'baru@test.local'") === null, 'GET sudah memverifikasi (prefetch)');
+    $client->post('/verifikasi-email/konfirmasi', ['token' => str_repeat('0', 64)]);
+    check(dbv("SELECT email_verified_at FROM users WHERE email = 'baru@test.local'") === null, 'Token palsu diterima');
+    $client->post('/verifikasi-email/konfirmasi', ['token' => $token]);
+    check_status($client->get('/akun/pinjaman'), 200, 'Setelah verifikasi');
+    dbexec("UPDATE users SET email_verified_at = NULL WHERE email = 'baru@test.local'");
+    $client->get('/verifikasi-email');
+    $client->post('/verifikasi-email/konfirmasi', ['token' => $token]);
+    check(dbv("SELECT email_verified_at FROM users WHERE email = 'baru@test.local'") === null, 'Token dipakai dua kali');
+});
+
+test('Register & lupa password: respons sama untuk email terdaftar dan tidak (anti enumeration)', function () use ($c, $password) {
+    $pw = $password();
+    $users = (int) dbv('SELECT COUNT(*) FROM users');
+    $results = [];
+    foreach (['alice@test.local', 'belum-ada@test.local'] as $email) {
+        $client = $c();
+        $client->get('/daftar');
+        $r = $client->post('/daftar', ['name' => 'A B', 'email' => $email, 'password' => $pw, 'password_confirm' => $pw]);
+        $results['daftar'][] = [$r->status, $r->location(), flash_text($client->get('/masuk'))];
+        $client = $c();
+        $client->get('/lupa-password');
+        $r = $client->post('/lupa-password', ['email' => str_replace('belum', 'tidak', $email)]);
+        $results['lupa'][] = [$r->status, $r->location(), flash_text($client->get('/masuk'))];
+    }
+    check($results['daftar'][0] === $results['daftar'][1] && $results['lupa'][0] === $results['lupa'][1], 'Respons berbeda: ' . json_encode($results));
+    check((int) dbv('SELECT COUNT(*) FROM users') === $users + 1, 'Akun duplikat terbentuk');
+});
+
+test('Reset password: sekali pakai, kedaluwarsa, sesi lama gugur, token verifikasi tidak bisa dipakai', function () use ($c, $as, $users, $password, $mailToken, &$secrets) {
+    $old = $as('reset');
+    $ask = static function () use ($c, $users, $mailToken, &$secrets): string {
+        $client = $c();
+        $client->get('/lupa-password');
+        $client->post('/lupa-password', ['email' => $users['reset']['email']]);
+        return $secrets[] = $mailToken($users['reset']['email']);
+    };
+    $use = static function (string $token, string $pw) use ($c): string {
+        $client = $c();
+        $client->get('/reset-password?token=' . $token);
+        $client->post('/reset-password', ['token' => $token, 'password' => $pw, 'password_confirm' => $pw]);
+        return flash_text($client->get('/masuk'));
+    };
+    $first = $ask();
+    sleep(1);
+    $second = $ask();
+    $pw = $password();
+    check(str_contains($use($first, $pw), 'tidak valid'), 'Token lama masih berlaku setelah minta baru');
+    check(str_contains($use($second, $pw), 'tersimpan'), 'Reset sah gagal');
+    check(str_contains($use($second, $password()), 'tidak valid'), 'Token dipakai dua kali');
+    check_redirect($old->get('/akun'), '/masuk', 'Sesi lama');
+    check_redirect($c()->login($users['reset']['email'], $pw), '/akun/pinjaman', 'Login password baru');
+    sleep(1);
+    $third = $ask();
+    dbexec('UPDATE email_tokens SET expires_at = NOW() - INTERVAL 1 MINUTE WHERE token_hash = ?', [hash('sha256', $third)]);
+    check(str_contains($use($third, $password()), 'tidak valid'), 'Token kedaluwarsa diterima');
+    dbexec("INSERT INTO email_tokens (user_id, purpose, token_hash, created_at, expires_at) VALUES (?, 'verify', ?, NOW(), NOW() + INTERVAL 1 DAY)", [$users['reset']['id'], hash('sha256', str_repeat('ab', 32))]);
+    check(str_contains($use(str_repeat('ab', 32), $password()), 'tidak valid'), 'Token verifikasi bisa mereset password');
+});
+
+$sign = static function (array $data, ?int $time = null, ?string $secret = null) use ($paySecret): array {
+    $body = json_encode($data);
+    $time = (string) ($time ?? time());
+    return [$body, $time, hash_hmac('sha256', $time . '.' . $body, $secret ?? $paySecret)];
+};
+$callback = static function (array $signed) use ($B): array {
+    [$body, $time, $signature] = $signed;
+    $h = curl_init($B . '/pembayaran/callback');
+    curl_setopt_array($h, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body, CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Timestamp: ' . $time, 'X-Signature: ' . $signature]]);
+    $out = json_decode((string) curl_exec($h), true);
+    return [curl_getinfo($h, CURLINFO_RESPONSE_CODE), $out['status'] ?? null];
+};
+
+test('Premium: harga dari server, callback HMAC, idempoten, tanda tangan/jumlah/waktu palsu ditolak', function () use ($as, $users, $sign, $callback) {
+    $prem = $as('prem');
+    $resp = $prem->post('/akun/paket/premium', ['amount' => '1', 'price' => '1', 'period_days' => '9999']);
+    $id = (int) basename($resp->location());
+    $prem->post('/akun/paket/premium');
+    check((int) dbv('SELECT amount FROM invoices WHERE id = ?', [$id]) === 25000 && (int) dbv("SELECT COUNT(*) FROM invoices WHERE member_id = ?", [$users['prem']['id']]) === 1, 'Harga dari form dipakai atau tagihan dobel');
+    $data = ['event_id' => 'evt_premium_1', 'invoice' => sprintf('INV-%06d', $id), 'amount' => 25000, 'status' => 'paid'];
+    check($callback($sign($data, null, str_repeat('x', 64))) === [401, 'invalid_signature'], 'Kunci salah diterima');
+    check($callback($sign($data, time() - 4000)) === [401, 'invalid_signature'], 'Timestamp lama diterima');
+    $tampered = $sign($data);
+    $tampered[0] = str_replace('25000', '1', $tampered[0]);
+    check($callback($tampered) === [401, 'invalid_signature'], 'Body diubah diterima');
+    check($callback($sign(['amount' => 1] + $data)) === [422, 'amount_mismatch'], 'Jumlah salah diterima');
+    check($callback($sign(['amount' => '25000'] + $data)) === [422, 'invalid_payload'], 'Tipe jumlah salah diterima');
+    check($callback($sign(['invoice' => 'INV-999999'] + $data))[0] === 404, 'Tagihan tidak ada');
+    check(dbv('SELECT status FROM invoices WHERE id = ?', [$id]) === 'unpaid', 'Callback palsu melunasi tagihan');
+    check($callback($sign($data)) === [200, 'paid'], 'Callback sah gagal');
+    check($callback($sign($data)) === [200, 'duplicate'], 'Replay tidak idempoten');
+    check($callback($sign(['event_id' => 'evt_premium_2'] + $data)) === [409, 'not_payable'], 'Bayar dobel diterima');
+    check((int) dbv('SELECT COUNT(*) FROM subscriptions WHERE member_id = ?', [$users['prem']['id']]) === 1, 'Langganan dobel');
+});
+
+test('Race condition: 6 callback bersamaan untuk satu tagihan hanya mengaktifkan satu langganan', function () use ($as, $users, $sign, $B) {
+    $id = (int) basename($as('prem2')->post('/akun/paket/premium')->location());
+    $multi = curl_multi_init();
+    $handles = [];
+    for ($i = 0; $i < 6; $i++) {
+        [$body, $time, $signature] = $sign(['event_id' => 'evt_race_' . intdiv($i, 2), 'invoice' => sprintf('INV-%06d', $id), 'amount' => 25000, 'status' => 'paid']);
+        $handles[$i] = curl_init($B . '/pembayaran/callback');
+        curl_setopt_array($handles[$i], [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body, CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => ['X-Timestamp: ' . $time, 'X-Signature: ' . $signature]]);
+        curl_multi_add_handle($multi, $handles[$i]);
+    }
+    do {
+        curl_multi_exec($multi, $running);
+        curl_multi_select($multi, 0.2);
+    } while ($running > 0);
+    $paid = count(array_filter($handles, static fn ($h) => str_contains((string) curl_multi_getcontent($h), '"paid"')));
+    check($paid === 1 && (int) dbv('SELECT COUNT(*) FROM subscriptions WHERE member_id = ?', [$users['prem2']['id']]) === 1, "Callback sukses: {$paid}");
+});
+
+test('Batas paket: Basic 3 buku/7 hari, Premium lebih dari 3 buku/14 hari; diskon denda dikunci saat ambil', function () use ($as, $users, $librarians, $day, $addLoan) {
+    $prem = $as('prem');
+    foreach ([8, 13, 15, 9] as $book) {
+        $prem->post("/buku/{$book}/pinjam");
+    }
+    check((int) dbv("SELECT COUNT(*) FROM loans WHERE member_id = ? AND status = 'pending'", [$users['prem']['id']]) === 4, 'Kuota Premium tidak berlaku');
+    $loan = (int) dbv("SELECT id FROM loans WHERE member_id = ? AND book_id = 15", [$users['prem']['id']]);
+    $librarians[0]->post("/petugas/pinjaman/{$loan}/setujui");
+    $librarians[0]->post("/petugas/pinjaman/{$loan}/ambil");
+    $row = dbrow('SELECT due_date, fine_discount FROM loans WHERE id = ?', [$loan]);
+    check($row['due_date'] === $day(14) && (int) $row['fine_discount'] === 50, 'Durasi/diskon Premium salah: ' . json_encode($row));
+    dbexec('UPDATE loans SET due_date = ? WHERE id = ?', [$day(-4), $loan]);
+    $librarians[0]->post("/petugas/pinjaman/{$loan}/kembali");
+    check((int) dbv('SELECT amount FROM invoices WHERE loan_id = ?', [$loan]) === 2000, 'Diskon 50% tidak diterapkan');
+    $basic = $addLoan('prem2', 15, 'borrowed', 'B00015-012', $day(-4)); // diambil saat Basic (diskon 0)
+    $librarians[0]->post("/petugas/pinjaman/{$basic}/kembali");
+    check((int) dbv('SELECT amount FROM invoices WHERE loan_id = ?', [$basic]) === 4000, 'Upgrade belakangan memotong denda lama');
+});
+
+test('Tagihan: IDOR ditolak, denda tidak bisa dibatalkan anggota, anggota tidak bisa melunasi sendiri', function () use ($as, $users) {
+    $fine = (int) dbv("SELECT id FROM invoices WHERE member_id = ? AND kind = 'fine'", [$users['prem']['id']]);
+    $alice = $as('alice');
+    check_status($alice->get("/akun/tagihan/{$fine}"), 404, 'Lihat tagihan orang lain');
+    check_status($alice->post("/akun/tagihan/{$fine}/batal"), 404, 'Batalkan tagihan orang lain');
+    $prem = $as('prem');
+    $prem->post("/akun/tagihan/{$fine}/batal");
+    check_status($prem->post("/petugas/tagihan/{$fine}/lunas"), 403, 'Melunasi sendiri');
+    check(dbv('SELECT status FROM invoices WHERE id = ?', [$fine]) === 'unpaid', 'Denda hilang');
+});
+
+test('Paket: hanya admin yang bisa mengubah harga dan batas, nilai di luar rentang ditolak', function () use ($as) {
+    $values = [];
+    foreach ($GLOBALS['__testdb']->query('SELECT * FROM plans')->fetchAll(PDO::FETCH_ASSOC) as $plan) {
+        foreach ($plan as $field => $value) {
+            $field === 'code' || $values[$plan['code'] . '_' . $field] = (string) $value;
+        }
+    }
+    check_status($as('alice')->post('/admin/paket', ['premium_price' => '1'] + $values), 403, 'Anggota');
+    check_status($as('lib')->post('/admin/paket', ['premium_price' => '1'] + $values), 403, 'Pustakawan');
+    $admin = $as('admin');
+    check_status($admin->post('/admin/paket', ['premium_fine_discount' => '150'] + $values), 422, 'Diskon 150%');
+    check_redirect($admin->post('/admin/paket', ['premium_price' => '30000'] + $values), '/admin/paket', 'Admin');
+    check((int) dbv("SELECT price FROM plans WHERE code = 'premium'") === 30000, 'Harga tidak tersimpan');
+});
+
+test('Tautan beli: hanya https + domain mitra, tujuan dari database dan dicek ulang, klik dibatasi', function () use ($as, $c) {
+    $lib = $as('lib');
+    $save = static fn (string $url) => $lib->post('/petugas/buku/13', ['title' => 'Buku Lain', 'author' => 'Pengarang Uji', 'buy_url' => $url]);
+    foreach (['http://www.gramedia.com/x', 'https://evil.example/', 'https://www.gramedia.com.evil.example/', 'https://www.gramedia.com@evil.example/', 'https://www.gramedia.com:8443/', 'javascript:alert(1)', '//evil.example', "https://www.gramedia.com\\@evil.example"] as $url) {
+        check_status($save($url), 422, $url);
+    }
+    check_redirect($save('https://www.gramedia.com/products/x?ref=sipustaka'), '/petugas/buku/13', 'URL sah');
+    for ($i = 0; $i < 3; $i++) {
+        $resp = $c()->get('/buku/13/beli?url=https://evil.example');
+        check($resp->status === 302 && $resp->location() === 'https://www.gramedia.com/products/x?ref=sipustaka', 'Redirect: ' . $resp->location());
+    }
+    check((int) dbv('SELECT COUNT(*) FROM buy_clicks WHERE book_id = 13') === 1, 'Klik bisa digelembungkan');
+    dbexec("UPDATE books SET buy_url = 'https://evil.example/' WHERE id = 13"); // data lama/di luar allowlist
+    check_status($c()->get('/buku/13/beli'), 404, 'Domain di luar allowlist di database');
+});
+
+test('Laporan & CSV: hanya admin, sel berawalan simbol rumus dinetralkan, jenis di-whitelist', function () use ($as, $c, $addLoan, $day) {
+    foreach (['alice', 'lib'] as $who) {
+        check_status($as($who)->get('/admin/laporan/ekspor?jenis=terlambat'), 403, $who);
+    }
+    dbexec("UPDATE users SET name = '=HYPERLINK(\"http://evil\")' WHERE email = 'm1@test.local'");
+    dbexec("UPDATE books SET title = '@SUM(1+1)' WHERE id = 15");
+    $addLoan('m1', 15, 'borrowed', 'B00015-011', $day(-2));
+    $admin = $as('admin');
+    $csv = $admin->get('/admin/laporan/ekspor?jenis=terlambat');
+    check($csv->status === 200 && str_starts_with((string) $csv->header('content-type'), 'text/csv') && str_contains((string) $csv->header('content-disposition'), 'attachment'), 'Header CSV');
+    check(str_contains($csv->body, "'=HYPERLINK") && str_contains($csv->body, "'@SUM") && preg_match('/(^|,|\n)"?[=@+]/', $csv->body) !== 1, 'Rumus tidak dinetralkan: ' . $csv->body);
+    foreach (['pendapatan', 'populer', 'paket', 'klik'] as $type) {
+        check_status($admin->get("/admin/laporan/ekspor?jenis={$type}"), 200, $type);
+    }
+    check_status($admin->get('/admin/laporan/ekspor?jenis=users'), 404, 'Jenis tidak dikenal');
+});
+
+test('Cron: batal otomatis melepas eksemplar ke antrean, pengingat sekali kirim, retensi audit', function () use ($baseEnv, $addLoan, $users, $day, $copyIds, $lastMail, $mailDir) {
+    $late = $addLoan('exp', 16, 'approved', 'B00016-001');
+    dbexec('UPDATE loans SET pickup_deadline = ? WHERE id = ?', [$day(-1), $late]);
+    dbexec("INSERT INTO reservations (member_id, book_id, status, created_at) VALUES (?, 16, 'active', NOW())", [$users['exp2']['id']]);
+    $due = $addLoan('canceler', 15, 'borrowed', 'B00015-010', $day(1));
+    dbexec("INSERT INTO audit_logs (action, created_at) VALUES ('lama.sekali', NOW() - INTERVAL 400 DAY)");
+    $run = static function () use ($baseEnv): string {
+        $process = proc_open([PHP_BINARY, APP_DIR . '/bin/cron.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, APP_DIR, $baseEnv + ['PATH' => (string) getenv('PATH')]);
+        $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+        proc_close($process);
+        return $out;
+    };
+    $out = $run();
+    check(str_contains($out, 'dibatalkan=1'), "Keluaran cron: {$out}");
+    check(dbv('SELECT status FROM loans WHERE id = ?', [$late]) === 'cancelled', 'Pengajuan tidak dibatalkan');
+    check((int) dbv("SELECT copy_id FROM loans WHERE member_id = ? AND status = 'approved'", [$users['exp2']['id']]) === $copyIds['B00016-001'], 'Eksemplar tidak ke antrean');
+    $mail = $lastMail($users['canceler']['email']);
+    check(str_contains($mail, 'jatuh tempo') && !str_contains($mail, 'Buku Premium') && !str_contains($mail, '@SUM'), 'Pengingat hilang atau isinya berlebihan');
+    check((int) dbv("SELECT COUNT(*) FROM audit_logs WHERE action = 'lama.sekali'") === 0, 'Retensi audit tidak jalan');
+    $count = count(glob($mailDir . '/*.eml') ?: []);
+    $run();
+    check(count(glob($mailDir . '/*.eml') ?: []) === $count, 'Pengingat terkirim ganda');
+});
+
+test('Header email tidak bisa disisipi (header injection)', function () use ($baseEnv, $mailDir) {
+    $code = 'require "src/bootstrap.php"; try { send_mail("a@test.local\r\nBcc: x@evil.test", "s", ["b"]); echo "LOLOS"; } catch (InvalidArgumentException) { echo "ditolak"; } send_mail("inj@test.local", "Halo\r\nBcc: x@evil.test", ["isi"]);';
+    $process = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w']], $pipes, APP_DIR, $baseEnv + ['PATH' => (string) getenv('PATH')]);
+    $out = stream_get_contents($pipes[1]);
+    proc_close($process);
+    check($out === 'ditolak', "Penerima: {$out}");
+    foreach (glob($mailDir . '/*.eml') ?: [] as $file) {
+        check(preg_match('/^Bcc:/m', (string) file_get_contents($file)) !== 1, 'Header Bcc tersisip');
+    }
+});
+
 /* ======================= F. Error, sesi, konfigurasi ====================== */
 
 test('Method salah ditolak dan GET tidak pernah mengubah data', function () use ($c) {
@@ -785,8 +1059,8 @@ test('Area admin butuh konfirmasi password ulang (server uji: berlaku 1 detik)',
     sleep(2);
     check_redirect($admin->get('/admin/pengaturan'), '/konfirmasi-password', 'GET admin tanpa konfirmasi');
     $admin->get('/akun');
-    check_redirect($admin->post('/admin/pengaturan', ['loan_period_days' => '30']), '/konfirmasi-password', 'POST admin tanpa konfirmasi');
-    check((int) dbv("SELECT value FROM settings WHERE name = 'loan_period_days'") === 7, 'Kebijakan berubah tanpa konfirmasi');
+    check_redirect($admin->post('/admin/pengaturan', ['pickup_days' => '14']), '/konfirmasi-password', 'POST admin tanpa konfirmasi');
+    check((int) dbv("SELECT value FROM settings WHERE name = 'pickup_days'") === 2, 'Kebijakan berubah tanpa konfirmasi');
     $admin->get('/konfirmasi-password?next=%2Fadmin%2Fpengaturan');
     check_status($admin->post('/konfirmasi-password', ['password' => 'salah-sekali', 'next' => '/admin/pengaturan']), 422, 'Password salah');
     check_redirect($admin->post('/konfirmasi-password', ['password' => $users['admin']['password'], 'next' => '/admin/pengaturan']), '/admin/pengaturan', 'Password benar');
@@ -795,9 +1069,9 @@ test('Area admin butuh konfirmasi password ulang (server uji: berlaku 1 detik)',
 
 test('Kebijakan: admin bisa mengubah, nilai di luar batas ditolak', function () use ($as) {
     $admin = $as('admin');
-    $valid = ['loan_period_days' => '7', 'max_active_loans' => '3', 'max_renewals' => '1', 'max_reservations' => '2', 'pickup_days' => '2', 'fine_per_day' => '1500', 'lost_book_fee' => '100000'];
+    $valid = ['pickup_days' => '2', 'fine_per_day' => '1500', 'lost_book_fee' => '100000', 'audit_retention_days' => '365'];
     check_status($admin->post('/admin/pengaturan', ['fine_per_day' => '-5'] + $valid), 422, 'Denda negatif');
-    check_status($admin->post('/admin/pengaturan', ['max_active_loans' => '999'] + $valid), 422, 'Kuota terlalu besar');
+    check_status($admin->post('/admin/pengaturan', ['audit_retention_days' => '1'] + $valid), 422, 'Retensi audit terlalu pendek');
     check((int) dbv("SELECT value FROM settings WHERE name = 'fine_per_day'") === 1000, 'Nilai invalid tersimpan');
     check_redirect($admin->post('/admin/pengaturan', $valid), '/admin/pengaturan', 'Simpan valid');
     check((int) dbv("SELECT value FROM settings WHERE name = 'fine_per_day'") === 1500, 'Nilai valid tidak tersimpan');
@@ -817,7 +1091,7 @@ test('Rate limit login per IP (server uji: 3 percobaan per 15 menit)', function 
 test('User database berizin minimum: audit log append-only, tanpa DELETE data transaksi, tanpa DDL', function () use ($db) {
     $app = new PDO("mysql:host={$db['host']};port={$db['port']};dbname={$db['name']}", $db['app_user'], $db['app_password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     check((int) $app->query('SELECT COUNT(*) FROM audit_logs')->fetchColumn() > 0, 'Kontrol positif SELECT');
-    foreach (["UPDATE audit_logs SET action = 'x'", 'DELETE FROM audit_logs', 'DELETE FROM users', 'DELETE FROM loans', 'DELETE FROM fines', 'DELETE FROM reservations', 'DROP TABLE books', 'ALTER TABLE users ADD x INT', 'CREATE TABLE evil (id INT)'] as $sql) {
+    foreach (["UPDATE audit_logs SET action = 'x'", 'DELETE FROM audit_logs', 'DELETE FROM users', 'DELETE FROM loans', 'DELETE FROM invoices', 'DELETE FROM payment_events', 'UPDATE subscriptions SET ends_at = NOW()', 'DELETE FROM reservations', 'DROP TABLE books', 'ALTER TABLE users ADD x INT', 'CREATE TABLE evil (id INT)'] as $sql) {
         try {
             $app->exec($sql);
             check(false, "Diizinkan: {$sql}");
@@ -831,8 +1105,8 @@ test('Audit log mencatat aksi penting tanpa password/token/email', function () u
     $actions = ['auth.registered', 'auth.login_success', 'auth.login_failed', 'auth.login_blocked', 'auth.logout', 'auth.reauth_success',
         'authz.denied', 'authz.object_denied', 'security.csrf_rejected', 'book.created', 'book.cover_updated', 'book.cover_rejected',
         'loan.requested', 'loan.approved', 'loan.rejected', 'loan.picked_up', 'loan.returned', 'loan.lost', 'loan.renewed', 'loan.cancelled',
-        'reservation.created', 'reservation.fulfilled', 'fine.paid', 'user.status_changed', 'user.librarian_created',
-        'account.password_changed', 'account.updated', 'settings.updated'];
+        'reservation.created', 'reservation.fulfilled', 'invoice.paid', 'user.status_changed', 'user.librarian_created',
+        'account.password_changed', 'account.updated', 'settings.updated', 'auth.email_verified', 'auth.password_reset_self', 'subscription.activated', 'payment.rejected', 'plan.updated', 'report.exported', 'loan.expired', 'audit.purged'];
     foreach ($actions as $action) {
         check((int) dbv('SELECT COUNT(*) FROM audit_logs WHERE action = ?', [$action]) > 0, "Aksi {$action} tidak tercatat");
     }
@@ -849,11 +1123,11 @@ test('Semua halaman utama tiap peran tanpa inline script/style (kompatibel CSP)'
     $pages = [
         [$admin, '/katalog'], [$admin, '/katalog?urut=populer'], [$admin, '/buku/14'], [$admin, '/akun'], [$admin, '/akun/password'],
         [$admin, '/petugas'], [$admin, '/petugas/pinjaman?status=semua'], [$admin, '/petugas/pinjaman?status=menunggu'],
-        [$admin, '/petugas/denda'], [$admin, '/petugas/denda?status=lunas'], [$admin, '/petugas/reservasi'],
+        [$admin, '/petugas/tagihan'], [$admin, '/petugas/tagihan?status=lunas'], [$admin, '/petugas/reservasi'],
         [$admin, '/petugas/buku'], [$admin, '/petugas/buku/14'], [$admin, '/petugas/buku/baru'], [$admin, '/petugas/buku/14/ubah'],
         [$admin, '/petugas/kategori'], [$admin, '/petugas/anggota'], [$admin, '/petugas/anggota/' . $users['alice']['id']],
-        [$admin, '/admin/pengguna'], [$admin, '/admin/pengguna?peran=pustakawan'], [$admin, '/admin/pengaturan'], [$admin, '/admin/audit'],
-        [$alice, '/akun/pinjaman'], [$alice, "/akun/pinjaman/{$aliceBorrowed}"], [$alice, '/akun/denda'], [$alice, '/buku/8'],
+        [$admin, '/admin/pengguna'], [$admin, '/admin/pengguna?peran=pustakawan'], [$admin, '/admin/pengaturan'], [$admin, '/admin/audit'], [$admin, '/admin/paket'], [$admin, '/admin/laporan'], [$alice, '/akun/paket'], [$c(), '/lupa-password'], [$c(), '/reset-password?token=x'], [$c(), '/verifikasi-email/konfirmasi?token=x'],
+        [$alice, '/akun/pinjaman'], [$alice, "/akun/pinjaman/{$aliceBorrowed}"], [$alice, '/akun/tagihan'], [$alice, '/buku/8'],
         [$c(), '/masuk'], [$c(), '/daftar'], [$c(), '/buku/10'],
     ];
     foreach ($pages as [$client, $path]) {
@@ -878,8 +1152,9 @@ foreach ($servers as $process) {
 }
 if (getenv('KEEP_TEST_DB') !== '1') {
     $root->exec("DROP DATABASE IF EXISTS `{$db['name']}`");
-    foreach (['localhost', '127.0.0.1'] as $host) {
+    foreach ($appHosts as $host) {
         $root->exec("DROP USER IF EXISTS '{$db['app_user']}'@'{$host}'");
+        $root->exec("DROP USER IF EXISTS 'perpus_test_maint'@'{$host}'");
     }
 }
 

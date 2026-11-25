@@ -4,10 +4,11 @@ declare(strict_types=1);
 function db(): PDO
 {
     static $pdo = null;
-    if ($pdo instanceof PDO) {
-        return $pdo;
-    }
+    return $pdo ??= db_connect((string) config('DB_USER', 'perpus_app'), (string) config('DB_PASSWORD', ''));
+}
 
+function db_connect(string $user, #[\SensitiveParameter] string $password): PDO
+{
     $name = (string) config('DB_NAME', 'perpustakaan');
     $socket = (string) config('DB_SOCKET', '');
     $dsn = $socket !== ''
@@ -17,7 +18,7 @@ function db(): PDO
     // PHP 8.4+ memakai Pdo\Mysql::*, PHP 8.2/8.3 memakai PDO::MYSQL_ATTR_*.
     $multiStatements = class_exists('Pdo\Mysql') ? \Pdo\Mysql::ATTR_MULTI_STATEMENTS : PDO::MYSQL_ATTR_MULTI_STATEMENTS;
 
-    $pdo = new PDO($dsn, (string) config('DB_USER', 'perpus_app'), (string) config('DB_PASSWORD', ''), [
+    $pdo = new PDO($dsn, $user, $password, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES => false,   // prepared statement asli di server

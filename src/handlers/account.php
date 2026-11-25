@@ -79,7 +79,7 @@ const MEMBER_LOAN_SELECT = "SELECT l.id, l.book_id, l.status, l.requested_at, l.
     FROM loans l
     JOIN books b ON b.id = l.book_id
     LEFT JOIN book_copies bc ON bc.id = l.copy_id
-    LEFT JOIN fines f ON f.loan_id = l.id";
+    LEFT JOIN invoices f ON f.loan_id = l.id";
 
 function my_loans(): void
 {
@@ -100,7 +100,8 @@ function my_loans(): void
         'loans' => $loans,
         'reservations' => $reservations,
         'standing' => member_standing($user['id']),
-        'rules' => settings(),
+        'rules' => rules_for($user['id']),
+        'reading' => reading_stats($user['id']),
         'canRequest' => can($user, 'loans.request'),
     ]);
 }
@@ -126,22 +127,10 @@ function my_loan_show(int $id): void
     render('my_loan', [
         'title' => 'Detail pinjaman',
         'loan' => $loan,
-        'rules' => settings(),
+        'rules' => rules_for(current_user()['id']),
         'waiting' => $waiting,
         'canRequest' => can(current_user(), 'loans.request'),
     ]);
-}
-
-function my_fines(): void
-{
-    $user = current_user();
-    $fines = q_all(
-        'SELECT f.id, f.amount, f.late_days, f.lost_fee, f.status, f.created_at, f.paid_at, l.id AS loan_id, b.title
-         FROM fines f JOIN loans l ON l.id = f.loan_id JOIN books b ON b.id = l.book_id
-         WHERE f.member_id = ? ORDER BY f.status = \'unpaid\' DESC, f.created_at DESC',
-        [$user['id']]
-    );
-    render('my_fines', ['title' => 'Denda saya', 'fines' => $fines, 'rules' => settings()]);
 }
 
 /* --------------------------- Transaksi anggota --------------------------- */

@@ -35,6 +35,10 @@ $action = $book === null ? url('/petugas/buku') : url('/petugas/buku/' . $book['
             </select>
             <?= field_error($errors, 'category_id') ?>
         </label>
+        <label>Tautan beli <span class="hint">(opsional, https ke toko mitra)</span>
+            <input type="url" name="buy_url" value="<?= e($old['buy_url'] ?? '') ?>" maxlength="500">
+            <?= field_error($errors, 'buy_url') ?>
+        </label>
         <label>Deskripsi <span class="hint">(opsional, teks biasa; HTML tidak dirender)</span>
             <textarea name="description" maxlength="2000"><?= e($old['description'] ?? '') ?></textarea>
             <?= field_error($errors, 'description') ?>

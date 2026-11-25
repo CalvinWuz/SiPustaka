@@ -56,7 +56,7 @@ if ($errors !== []) {
 }
 
 try {
-    q("INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, 'admin', 'active')", [$name, $email, hash_password($password)]);
+    q("INSERT INTO users (name, email, password_hash, role, status, email_verified_at) VALUES (?, ?, ?, 'admin', 'active', NOW())", [$name, $email, hash_password($password)]);
 } catch (PDOException $error) {
     if (is_duplicate_key($error)) {
         fwrite(STDERR, "Email sudah dipakai akun lain.\n");

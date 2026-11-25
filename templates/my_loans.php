@@ -6,6 +6,7 @@
         <div class="stat"><span class="muted small">Terlambat</span><strong><?= e($standing['overdue']) ?></strong></div>
         <div class="stat"><span class="muted small">Denda belum lunas</span><strong><?= e(rupiah($standing['unpaid'])) ?></strong></div>
     </div>
+    <p class="small">Paket <?= e(PLAN_LABELS[$rules['plan']]) ?> · sudah membaca <?= e($reading['total']) ?> buku<?php foreach ($reading['categories'] ?? [] as $row): ?> · <?= e($row['name']) ?> <?= e($row['total']) ?><?php endforeach; ?></p>
     <p class="muted small">Durasi pinjam <?= e($rules['loan_period_days']) ?> hari, perpanjangan <?= e($rules['max_renewals']) ?> kali (jika tidak ada reservasi anggota lain), denda <?= e(rupiah($rules['fine_per_day'])) ?> per hari per buku. Ajukan peminjaman dari <a href="<?= e(url('/katalog')) ?>">katalog</a>.</p>
 <?php endif; ?>
 
