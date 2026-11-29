@@ -7,7 +7,7 @@ Bahan untuk bagian 2 laporan dokumentasi (LO 1: Describe Web Technology Environm
 | Lapisan | Teknologi | Alasan |
 | --- | --- | --- |
 | Web server | Apache 2.4 dengan `mod_rewrite`, di container `web` | Sesuai ketentuan stack kelas |
-| Bahasa | PHP 8.4 native (diuji juga di 8.2 dan 8.5), tanpa Node, Laravel, atau Composer | Sesuai ketentuan kelas; setiap kontrol keamanan ditulis eksplisit sehingga mudah di-review white-box |
+| Bahasa | PHP 8.4 native (diuji juga di 8.5), tanpa Node, Laravel, atau Composer | Sesuai ketentuan kelas; setiap kontrol keamanan ditulis eksplisit sehingga mudah di-review white-box |
 | Database | MySQL 8.4 di container `db` | Transaksi InnoDB, row locking, foreign key, CHECK, generated column |
 | Kemasan | Dockerfile + Docker Compose | Lingkungan sama untuk semua anggota dan kelompok pasangan |
 | Akses DB | PDO + `pdo_mysql`, prepared statement asli (`ATTR_EMULATE_PREPARES=false`) | Parameter dikirim terpisah dari SQL sehingga input tidak bisa mengubah struktur query |
@@ -43,7 +43,7 @@ secure-programming-aol/
 └── docs/                ← dokumen ini, threat model, checklist keamanan
 ```
 
-Saat seluruh folder disalin ke `htdocs`, `.htaccess` di root mengarahkan semua request ke `public/`, dan setiap folder lain punya `.htaccess` berisi `Require all denied` sebagai lapisan cadangan.
+Di container `web`, `DocumentRoot` Apache adalah `public/` (`docker/apache.conf`), dan image hanya berisi `public/`, `src/`, `templates/`, `bin/` (tanpa `.env`, `tests/`, `docs/`). File `.htaccess` di root dan folder lain (`Require all denied`) tetap ada sebagai lapisan cadangan.
 
 ## 3. Alur request dan response
 

@@ -89,9 +89,6 @@ Suite: `tests/run.php`, 61 test integrasi lewat HTTP dengan server bawaan PHP te
 | PHP 8.4 (image Docker) + MySQL 8.4.13 | 61/61 lulus (versi brief v2) |
 | PHP 8.5.6 + MySQL 8.4.13 | 61/61 lulus (versi brief v2) |
 | Docker Compose: Apache + PHP 8.4 + MySQL 8.4 | Seed, login, upload cover, dan restart berjalan; `.env` 403, `src/` dan `storage/` 404; izin per tabel terpasang |
-| PHP 8.2.4 (XAMPP) + MariaDB 10.4.28 | 49/49 lulus (versi sebelum v2) |
-| PHP 8.5.6 (Homebrew) + MariaDB 10.4.28 | 49/49 lulus (versi sebelum v2) |
-| Apache 2.4.56 + PHP 8.2.4 (mod_php) dari XAMPP, proyek disalin ke `htdocs/perpustakaan` | `.env`, `src/`, `database/`, `bin/`, `tests/`, `docs/`, `storage/`, `.htaccess` → 403/404; login, approval, logout dengan base path berjalan; upload cover polyglot di-encode ulang dan `shell.php` ditolak (dicek manual dengan curl) |
 
 **Mutation testing.** Untuk membuktikan test benar-benar mendeteksi celah, tiap kontrol dirusak satu per satu di salinan proyek lalu suite dijalankan ulang. Kontrol dianggap teruji jika minimal satu test gagal. Hasil terakhir ada di bagian 7.
 
@@ -105,11 +102,10 @@ Batas pengujian: race condition diuji dengan 4–8 request paralel (`PHP_CLI_SER
 | Worker server PHP tertinggal setelah test selesai (proses induk tidak menghentikan worker) | Diperbaiki: `stop_server()` menghentikan worker via `pgrep -P` |
 | Helper test mengambil `lastInsertId()` setelah `UPDATE` sehingga ID = 0 | Diperbaiki di `tests/run.php` |
 | Placeholder cover bergaris bawah (kosmetik) | Diperbaiki di CSS |
-| GD di PHP XAMPP tidak mendukung WebP | Cover dibatasi ke JPG/PNG |
+| GD di image hanya dibangun dengan dukungan JPEG/PNG | Cover dibatasi ke JPG/PNG |
 
 ## 6. Risiko yang masih ada
 
-- **Komponen XAMPP usang** (hanya jika tidak memakai Docker): PHP 8.2.4 (rilis 2023; cabang 8.2 hanya dapat security fix sampai 31 Des 2026), Apache 2.4.56, dan MariaDB 10.4.28 (sudah EOL). Cukup untuk lab lokal, tapi deployment nyata sebaiknya memakai PHP 8.4/8.5, Apache terbaru, dan MariaDB 10.11/11.4 LTS.
 - **Tanpa HTTPS di localhost**: cookie `Secure` dan HSTS hanya aktif saat HTTPS. Deployment nyata wajib memakai HTTPS lalu `HSTS_ENABLED=true`.
 - **Lockout per email bisa disalahgunakan** untuk mengunci akun orang lain selama 15 menit (trade-off anti brute force). Pengguna di belakang NAT kampus berbagi limit per IP; naikkan `LOGIN_MAX_PER_IP` bila perlu.
 - **Email masih simulasi**: pesan (berisi token) ditulis ke `storage/mail` di luar `public/` dengan izin 0600. Deployment nyata memakai SMTP.
@@ -117,31 +113,33 @@ Batas pengujian: race condition diuji dengan 4–8 request paralel (`PHP_CLI_SER
 - **`GET /buku/{id}/beli` menambah hitungan klik**, satu-satunya GET yang menulis data (statistik tanpa data pribadi).
 - **Belum ada MFA** untuk admin (v2+).
 - **`REMOTE_ADDR` dipercaya apa adanya**. Di belakang reverse proxy, rate limit per IP perlu konfigurasi ulang.
-- **Header `Server`** dari Apache XAMPP membocorkan versi (di image Docker sudah disembunyikan). Atur `ServerTokens Prod`, `ServerSignature Off`, dan `expose_php = Off` di konfigurasi server.
 - **Data dummy** dari `bin/seed-dev.php` hanya untuk development; jangan jalankan seed di server yang bisa diakses orang lain.
 
 ## 7. Hasil mutation testing
 
-Run terakhir: PHP 8.5.6 + MariaDB 10.4.28, 16 Nov 2026. **14/14 mutan tertangkap**: setiap kontrol yang dirusak membuat minimal satu test gagal.
+Skrip: `php tests/mutation.php`, PHP 8.4 + MySQL 8.4, 25 Nov 2026. **19/19 mutan tertangkap**: setiap kontrol yang dirusak membuat minimal satu test gagal.
 
-| Kontrol yang dirusak | Mutasi | Test yang gagal |
-| --- | --- | --- |
-| CSRF | Cek token dimatikan | *CSRF…* (POST tanpa token jadi 303) |
-| RBAC | `can()` di router dimatikan | *RBAC: anggota…*, *RBAC: pustakawan…*, *Upload cover…* (anggota bisa upload) |
-| Kepemilikan (IDOR) | Filter `member_id` dihapus dari `find_own_loan` | *IDOR…* (pinjaman Bob terbuka untuk Alice) |
-| Output encoding | `e()` mengembalikan teks mentah | *XSS…*, *Penolakan…*, *…tanpa inline script/style* |
-| Rotasi session ID | `session_regenerate_id` saat login dihapus | *Session: ID dirotasi…* |
-| `session_version` | Pengecekan versi sesi dihapus | *Ganti password…* (sesi lain tetap hidup) |
-| Re-auth admin | Batas 15 menit dimatikan | *Area admin butuh konfirmasi…* |
-| Mass assignment | Role register diambil dari form | *Register: role/status/id…* (akun admin terbentuk) |
-| Lockout login | Limit per email dihapus | *Login: lockout…* |
-| Kunci baris anggota | `lock_member` di pengajuan dihapus | *Race condition: kuota…* (kuota terlewati) |
-| Cek status saat approval | Cek `status = 'pending'` dihapus | *…pengajuan yang SAMA…* (dua eksemplar ditahan) |
-| Denda server-side | Jumlah denda diambil dari `$_POST['amount']` | *Denda: dihitung server…* |
-| Aturan perpanjangan | Cek reservasi anggota lain dihapus | *Perpanjangan: ditolak jika ada reservasi…* |
-| Re-encode upload | File disalin apa adanya | *Upload cover: gambar valid di-encode ulang…* (payload PHP ikut tersimpan) |
-
-Skrip untuk versi v2: `php tests/mutation.php` (19 dari 19 mutan tertangkap, 25 Nov 2026). Tabel di atas berasal dari versi sebelum v2.
+| Kontrol yang dirusak | Mutasi |
+| --- | --- |
+| CSRF | Cek token dimatikan |
+| RBAC | `can()` di router dimatikan |
+| Kepemilikan pinjaman (IDOR) | Filter `member_id` dihapus dari query pinjaman |
+| Kepemilikan tagihan (IDOR) | Filter `member_id` dihapus dari query tagihan |
+| Kunci baris anggota | `FOR UPDATE` pada baris anggota dihapus (kuota bisa terlewati) |
+| Re-encode upload | File disalin apa adanya, bukan di-encode ulang GD |
+| Wajib verifikasi email | Pengecekan `email_verified_at` dimatikan |
+| Token sekali pakai | Syarat `used_at IS NULL` dihapus |
+| Token kedaluwarsa | Syarat `expires_at` dihapus |
+| Token terikat tujuan | Syarat `purpose` dihapus |
+| HMAC callback | Verifikasi tanda tangan dimatikan |
+| Jendela replay | Batas 300 detik pada timestamp dimatikan |
+| Jumlah pembayaran | Pencocokan jumlah tagihan dimatikan |
+| Tautan beli | Cek ulang host allowlist saat klik dihapus |
+| Limit klik tautan beli | Rate limit klik dimatikan |
+| CSV formula | Netralisasi sel `= + - @` dihapus |
+| Session malas | Session dibuat untuk setiap pengunjung |
+| Header email | Pembersihan CR/LF di subjek dihapus |
+| Diskon denda terkunci | Diskon dihitung dari paket saat ini, bukan saat ambil |
 
 ## 8. Panduan latihan red team antar-teman (lokal)
 
@@ -150,18 +148,18 @@ Skrip untuk versi v2: `php tests/mutation.php` (19 dari 19 mutan tertangkap, 25 
 3. Bagikan source code (white-box) dan akun contoh tiap role ke penguji.
 4. Penguji boleh mencoba semua baris di bagian 3 (misalnya mengganti ID di URL, mengirim POST tanpa token, mengunggah file berbahaya, request paralel). Scan otomatis (mis. Burp/ZAP) hanya diarahkan ke host lokal tersebut.
 5. Catat temuan dengan format laporan code review: lokasi, jenis, bukti (snippet/screenshot), dampak, rekomendasi yang tidak bisa di-bypass.
-6. Setelah selesai, hapus database latihan dan user `perpus_app`, lalu hapus folder salinan di `htdocs`.
+6. Setelah selesai, hapus database latihan dan user `perpus_app`, lalu hentikan stack dengan `docker compose down -v`.
 
 ## 9. Backup dan pemulihan
 
 ```bash
-# Backup (minta password root secara interaktif; jangan tulis password di perintah)
-/Applications/XAMPP/xamppfiles/bin/mysqldump -u root -p --single-transaction --routines perpustakaan > backup-perpustakaan-$(date +%F).sql
+# Backup. Password root dibaca di dalam container, tidak diketik di perintah.
+docker compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -u root --single-transaction --routines perpustakaan' > backup-perpustakaan-$(date +%F).sql
 # Simpan di luar folder proyek; file backup berisi hash password dan data pribadi.
 
 # Pemulihan ke database kosong
-/Applications/XAMPP/xamppfiles/bin/mysql -u root -p -e "CREATE DATABASE perpustakaan_restore CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-/Applications/XAMPP/xamppfiles/bin/mysql -u root -p perpustakaan_restore < backup-perpustakaan-YYYY-MM-DD.sql
+docker compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root -e "CREATE DATABASE perpustakaan_restore CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"'
+docker compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root perpustakaan_restore' < backup-perpustakaan-YYYY-MM-DD.sql
 ```
 
 `.gitignore` sudah menolak `backup/`, `backups/`, `*.sql.gz`, dan `*.dump`. Folder `storage/covers` ikut dibackup terpisah bila cover dipakai.

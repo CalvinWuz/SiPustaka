@@ -1,6 +1,6 @@
 # Threat Model SiPustaka
 
-Ditulis sebelum implementasi lalu diperbarui setelah brief AOL dan pengujian. Cakupannya aplikasi web PHP native + MariaDB yang berjalan di XAMPP lokal atau staging milik kelompok. Threat model ini **tidak** mencakup semua ancaman yang mungkin ada; asumsi dan hal di luar cakupan ditulis di bagian akhir. Rincian kontrol per fitur beserta lokasi kode ada di [SECURITY.md](SECURITY.md).
+Ditulis sebelum implementasi lalu diperbarui setelah brief AOL dan pengujian. Cakupannya aplikasi web PHP native + MySQL 8.4 yang berjalan di Docker Compose (Apache, PHP, MySQL) di laptop sendiri atau staging milik kelompok. Threat model ini **tidak** mencakup semua ancaman yang mungkin ada; asumsi dan hal di luar cakupan ditulis di bagian akhir. Rincian kontrol per fitur beserta lokasi kode ada di [SECURITY.md](SECURITY.md).
 
 ## 1. Aset
 
@@ -62,7 +62,7 @@ Role, `user_id`, status transaksi, denda, dan izin **selalu** diambil dari sessi
 | T15 | Upload web shell, polyglot, SVG, file raksasa | Eksekusi kode, XSS, DoS | Ekstensi + MIME isi, batas ukuran/dimensi, re-encode GD, nama acak, simpan di luar `public/`, Content-Type tetap | *Upload cover…* (2 test) |
 | T16 | Open redirect lewat `next`/`return_to` | Phishing | Hanya path internal berpola ketat | *Open redirect…* |
 | T17 | Error menampilkan query, path, kredensial | Recon | Error generik + kode insiden, detail di log | *Pesan error…* |
-| T18 | File sensitif diakses saat proyek disalin ke `htdocs` | Bocor kredensial | Document root `public/`, `.htaccess` deny | *File di luar public/…* + uji Apache XAMPP |
+| T18 | File sensitif (`.env`, `src/`, `storage/`) dibuka lewat URL | Bocor kredensial | Document root Apache hanya `public/`, `.env` tidak ikut image, `.htaccess` deny sebagai cadangan | *File di luar public/…* + uji container Docker |
 | T19 | Akun pustakawan dicuri lalu dipakai mengubah akun/kebijakan | Eskalasi | Fitur admin hanya untuk admin + re-auth 15 menit; admin tidak bisa mengubah admin lain lewat UI | *Area admin butuh konfirmasi…*, *Admin: tidak bisa…* |
 | T20 | Aplikasi disusupi lalu audit log/transaksi dihapus | Hilang auditability | User DB tanpa DELETE/UPDATE pada `audit_logs` dan tanpa DELETE data transaksi | *User database berizin minimum…* |
 | T21 | Akun dinonaktifkan tetapi sesinya masih hidup | Akses setelah dicabut | User dimuat ulang tiap request | *Akun yang dinonaktifkan admin…* |
@@ -86,11 +86,11 @@ Akses tanpa izin, perubahan data tanpa izin, kebocoran data pribadi, peminjaman 
 
 ## 5. Asumsi
 
-- Server, OS, dan akun root MariaDB dikelola pemilik proyek dan tidak disusupi.
+- Host Docker, OS, dan akun root MySQL dikelola pemilik proyek dan tidak disusupi.
 - Deployment non-lokal memakai HTTPS. Tanpa HTTPS, cookie dan password bisa disadap.
 - Hanya satu instance aplikasi; rate limit disimpan di database sehingga konsisten antar-proses PHP.
 - `REMOTE_ADDR` dipakai apa adanya; `X-Forwarded-For` sengaja tidak dipercaya.
 
 ## 6. Di luar cakupan
 
-DoS volumetrik, keamanan OS/Apache/PHP/MariaDB itu sendiri (selain versi yang dilaporkan di SECURITY.md), phishing dan rekayasa sosial, MFA admin (v2+), pengiriman email nyata, malware di perangkat pengguna, dan pembayaran denda sungguhan (disimulasikan).
+DoS volumetrik, keamanan OS/Docker/Apache/PHP/MySQL itu sendiri (selain versi yang dilaporkan di SECURITY.md), phishing dan rekayasa sosial, MFA admin (v2+), pengiriman email nyata, malware di perangkat pengguna, dan pembayaran denda sungguhan (disimulasikan).
